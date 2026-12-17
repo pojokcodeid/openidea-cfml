@@ -765,6 +765,66 @@ fn emit_string_tokens(text: &str, start: usize, end: usize, res: &mut LexResult)
     }
 }
 
+/// The string argument of `queryExecute(...)`: its body becomes an embedded `sql` region,
+/// exactly like the body of `<cfquery>`, so the injected language colours it while the
+/// host leaves the text itself untokenised. `#...#` interpolations inside stay CFScript.
+fn emit_sql_string(text: &str, start: usize, end: usize, res: &mut LexResult) {
+    res.string_ranges.push(ByteRange { start, end });
+    let bytes = text.as_bytes();
+    let content_start = start + 1;
+    let content_end = if end > start + 1 && bytes.get(end - 1) == Some(&bytes[start]) {
+        end - 1
+    } else {
+        end
+    };
+    if content_end > content_start {
+        res.embedded_regions.push(EmbeddedRegion {
+            start: content_start,
+            end: content_end,
+            language: EmbeddedLang::Sql,
+        });
+    }
+    res.tokens.push(LexToken {
+        start,
+        end: content_start,
+        category: TokenCategory::String,
+    });
+    if end > content_end {
+        res.tokens.push(LexToken {
+            start: content_end,
+            end,
+            category: TokenCategory::String,
+        });
+    }
+
+    let mut i = content_start;
+    while i < content_end {
+        if bytes[i] == b'#' {
+            if bytes.get(i + 1) == Some(&b'#') {
+                i += 2;
+                continue;
+            }
+            if let Some(rel_close) = text[i + 1..content_end].find('#') {
+                let close = i + 1 + rel_close;
+                res.tokens.push(LexToken {
+                    start: i,
+                    end: i + 1,
+                    category: TokenCategory::StringSpecial,
+                });
+                lex_script_slice(text, i + 1, close, res);
+                res.tokens.push(LexToken {
+                    start: close,
+                    end: close + 1,
+                    category: TokenCategory::StringSpecial,
+                });
+                i = close + 1;
+                continue;
+            }
+        }
+        i += text[i..].chars().next().map_or(1, char::len_utf8);
+    }
+}
+
 pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res: &mut LexResult) {
     let bytes = text.as_bytes();
     let cat = catalog();
@@ -772,6 +832,12 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
     let mut brace_stack: Vec<usize> = Vec::new();
     let mut prev_word: Option<&str> = None;
     let mut prev_punct: Option<u8> = None;
+    // SQL string arguments of `queryExecute(...)`: its first argument, or an `sql:` /
+    // `query:` named argument directly inside the call. `sql_depth` is the parenthesis
+    // depth of that call, 0 outside it.
+    let mut sql_depth = 0u32;
+    let mut sql_open_pending = false;
+    let mut sql_arg = false;
 
     while i < end_offset {
         let b = bytes[i];
@@ -825,9 +891,14 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
             i = close;
         } else if b == b'"' || b == b'\'' {
             let s_end = scan_cfml_string_end_bounded(text, i, end_offset);
-            emit_string_tokens(text, i, s_end, res);
+            if sql_arg && sql_depth > 0 {
+                emit_sql_string(text, i, s_end, res);
+            } else {
+                emit_string_tokens(text, i, s_end, res);
+            }
             prev_word = None;
             prev_punct = None;
+            sql_arg = false;
             i = s_end;
         } else if b.is_ascii_digit() {
             let num_end = scan_number(bytes, i, end_offset);
@@ -838,6 +909,7 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
             });
             prev_word = None;
             prev_punct = None;
+            sql_arg = false;
             i = num_end;
         } else if is_ident_start(b) {
             let w_start = i;
@@ -898,6 +970,13 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
                 TokenCategory::Variable
             };
 
+            // `sql:` / `query:` directly in `queryExecute(...)` names its SQL argument;
+            // `queryexecute(` opens a call whose first argument is SQL.
+            sql_arg = sql_depth == 1
+                && (lower == "sql" || lower == "query")
+                && matches!(next_byte, Some(b':') | Some(b'='));
+            sql_open_pending = lower == "queryexecute" && next_byte == Some(b'(');
+
             res.tokens.push(LexToken {
                 start: w_start,
                 end: i,
@@ -915,6 +994,37 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
                     start: open_at,
                     end: i + 1,
                 });
+            }
+            match b {
+                b'(' if sql_open_pending => {
+                    sql_depth = if sql_depth == 0 { 1 } else { sql_depth + 1 };
+                    sql_open_pending = false;
+                    sql_arg = true;
+                }
+                b'(' => {
+                    if sql_depth > 0 {
+                        sql_depth += 1;
+                    }
+                    sql_arg = false;
+                    sql_open_pending = false;
+                }
+                b')' => {
+                    sql_depth = sql_depth.saturating_sub(1);
+                    sql_arg = false;
+                    sql_open_pending = false;
+                }
+                b',' => {
+                    // Only the first argument of the call is positional SQL; the next
+                    // argument starts with `params:` / `options:` instead.
+                    if sql_depth <= 1 {
+                        sql_arg = false;
+                    }
+                    sql_open_pending = false;
+                }
+                _ => {
+                    sql_arg = false;
+                    sql_open_pending = false;
+                }
             }
             res.tokens.push(LexToken {
                 start: i,
@@ -938,6 +1048,12 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
                 end: i,
                 category: TokenCategory::Operator,
             });
+            // `:` / `=` may be the separator of the `sql` / `query` argument name; any
+            // other operator ends the expectation of a SQL string.
+            if i - op_start != 1 || !matches!(bytes[op_start], b':' | b'=') {
+                sql_arg = false;
+                sql_open_pending = false;
+            }
             prev_word = None;
             prev_punct = None;
         } else {

@@ -4,7 +4,7 @@ use cfml_core::features::{
     compute_code_map_stats, diagnostics, document_links, find_definition, find_matching_tag,
     hover, inlay_hints, path_to_cfc_package, signature_help, toggle_comment_edit,
 };
-use cfml_core::lexer::lex;
+use cfml_core::lexer::{TokenCategory, lex};
 use cfml_core::parser::parse;
 use cfml_core::syntax::{build_folds, build_highlights, build_injections, build_outline};
 use cfml_core::{LineIndex, TextPos, TextSpan};
@@ -52,6 +52,82 @@ fn lexes_template_with_sql_js_css_injections_and_cfscript() {
 
     let folds = build_folds(src, &l);
     assert!(!folds.is_empty());
+}
+
+#[test]
+fn lexes_query_execute_sql_injection_in_script_mode() {
+    // A script `.cfc` like the one in the bug report: SQL is the first argument of
+    // `queryExecute()`, written multi-line with `#...#` interpolation inside it.
+    let src = r#"component src.model.em.SFQLLandingPage extends="model.em.SFQLLandingPage" {
+    public any function getLeaveExpireSoonCard() {
+        local.qry = queryExecute(
+            sql: "
+                select lt.leavename_#REQUEST.SCookie.LANG# as leavetype, egl.endvaliddate
+                from ttadempgetleave egl
+                inner join ttameavetype lt on lt.leave_code = egl.leave_code
+                where 1 = 0 -- supaya tidak muncul di dashboard
+                and egl.emp_id = :emp_id
+                order by egl.endvaliddate
+            ",
+            params: { emp_id: {value: request.scookie.empid, sqltype: "cf_sql_varchar"} },
+            options: { datasource: request.sdsn }
+        );
+        return { result: local.qry };
+    }
+}
+"#;
+    let l = lex(src, false);
+    assert!(l.is_script_file, "component body must lex as CFScript");
+
+    let inj = build_injections(&l);
+    let sql: Vec<_> = inj.iter().filter(|i| i.language == "sql").collect();
+    assert_eq!(sql.len(), 1, "expected exactly one sql injection, got {inj:?}");
+    let body = &src[sql[0].start..sql[0].end];
+    assert!(body.contains("select lt.leavename_"), "body: {body}");
+    assert!(body.contains("order by egl.endvaliddate"));
+    assert!(body.contains("#REQUEST.SCookie.LANG#"));
+    // The quotes stay outside the region, and no other string is treated as SQL.
+    assert!(body.starts_with('\n'), "region starts inside the string: {body:?}");
+    assert!(inj.iter().all(|i| i.language == "sql"));
+
+    // `#...#` inside the SQL is still lexed as CFScript, not swallowed as plain text.
+    let hash = src.find("#REQUEST").expect("interpolation");
+    assert!(
+        l.tokens
+            .iter()
+            .any(|t| t.start == hash && t.category == TokenCategory::StringSpecial),
+        "opening # of the interpolation must be a token"
+    );
+
+    // The `sqltype:` strings in `params` are ordinary strings, never SQL.
+    let varchar = src.find("\"cf_sql_varchar\"").expect("sqltype value");
+    assert!(l.is_in_string(varchar + 1));
+    assert!(
+        !inj
+            .iter()
+            .any(|i| varchar >= i.start && varchar < i.end),
+        "sqltype value must not be injected as sql"
+    );
+}
+
+#[test]
+fn lexes_query_execute_positional_sql_and_ignores_plain_strings() {
+    let src = r#"component {
+    q = queryExecute("SELECT id, name FROM users WHERE active = 1", {id: 1}, {datasource: "app"});
+    msg = "not sql at all";
+    other = helper(sql: "select 1");
+}
+"#;
+    let l = lex(src, false);
+    let inj = build_injections(&l);
+    assert_eq!(inj.len(), 1, "only the queryExecute argument is sql: {inj:?}");
+    assert_eq!(inj[0].language, "sql");
+    assert_eq!(&src[inj[0].start..inj[0].end], "SELECT id, name FROM users WHERE active = 1");
+
+    // A `sql:` argument of an unrelated call is not a query, and a plain string is not SQL.
+    assert!(inj.iter().all(|i| i.language == "sql"));
+    let plain = src.find("not sql at all").expect("plain string");
+    assert!(!inj.iter().any(|i| plain >= i.start && plain < i.end));
 }
 
 #[test]
