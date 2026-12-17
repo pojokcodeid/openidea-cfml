@@ -1,0 +1,21 @@
+id = "cfs"
+name = "CFScript"
+extensions = ["cfs"]
+line-comment = "//"
+block-comment = ["/*", "*/"]
+indent = { tab-size = 4, insert-spaces = true }
+scratch-template = "/**\n * CFScript\n */\n$END$\n"
+
+[[language-servers]]
+name = "clif"
+command = "clif"
+args = ["lsp"]
+root-markers = [".clif.json", ".cfmleditor.json", "Application.cfc", "Application.cfm", "box.json"]
+install-hint = "Install clif from https://github.com/cfmleditor/clif/releases"
+
+[debugger]
+adapter = "clif"
+command = "clif"
+args = ["debug", "--dap"]
+transport = "stdio"
+install-hint = "Install clif from https://github.com/cfmleditor/clif/releases"

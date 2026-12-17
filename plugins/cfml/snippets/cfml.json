@@ -1,0 +1,269 @@
+{
+  "component": {
+    "prefix": "component",
+    "body": [
+      "$2",
+      "component$1 {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Component definition"
+  },
+  "function": {
+    "prefix": "function",
+    "body": [
+      "$0",
+      "${1:access} ${2:returnType} function ${3:name}($4) {",
+      "\t$5",
+      "}"
+    ],
+    "description": "Function definition"
+  },
+  "argument": {
+    "prefix": [
+      "arg",
+      "argument"
+    ],
+    "body": "${1:required }${2:any} ${3:name}$0",
+    "description": "Argument"
+  },
+  "switch": {
+    "prefix": "switch",
+    "body": [
+      "switch (${1:expression}) {",
+      "\tcase ${2:value}:",
+      "\t\t${3}",
+      "\t\tbreak;${4}",
+      "\tdefault:",
+      "\t\t${5}",
+      "}$0"
+    ],
+    "description": "Switch block"
+  },
+  "case": {
+    "prefix": "case",
+    "body": [
+      "case ${1:value}:",
+      "\t${2}",
+      "\tbreak;$0"
+    ],
+    "description": "Case block"
+  },
+  "dowhile": {
+    "prefix": "do while",
+    "body": [
+      "do {",
+      "\t${1}",
+      "} while (${2:condition});$0"
+    ],
+    "description": "Do-While loop"
+  },
+  "while": {
+    "prefix": "while",
+    "body": [
+      "while (${1:condition}) {",
+      "\t${2}",
+      "}$0"
+    ],
+    "description": "While loop"
+  },
+  "if": {
+    "prefix": "if",
+    "body": [
+      "if (${1:condition}) {",
+      "\t${2}",
+      "}$0"
+    ],
+    "description": "If block"
+  },
+  "if else": {
+    "prefix": [
+      "ifelse",
+      "if else"
+    ],
+    "body": [
+      "if (${1:condition}) {",
+      "\t${2}",
+      "} else {",
+      "\t${3}",
+      "}$0"
+    ],
+    "description": "If-Else block"
+  },
+  "else": {
+    "prefix": "else",
+    "body": [
+      "else {",
+      "\t${1}",
+      "}$0"
+    ],
+    "description": "Else block"
+  },
+  "elseif": {
+    "prefix": "elseif",
+    "body": [
+      "else if (${1:condition}) {",
+      "\t${2}",
+      "}$0"
+    ],
+    "description": "Else-if block"
+  },
+  "for": {
+    "prefix": "for",
+    "body": [
+      "for (${1:i} = ${2:1}; ${1:i} < $3; ${1:i}++) {",
+      "\t${4}",
+      "}$0"
+    ],
+    "description": "For loop"
+  },
+  "foreach": {
+    "prefix": "foreach",
+    "body": [
+      "for (${1:variable} in ${2:collection}) {",
+      "\t${3}",
+      "}$0"
+    ],
+    "description": "For-each loop"
+  },
+  "trycatch": {
+    "prefix": [
+      "try",
+      "trycatch"
+    ],
+    "body": [
+      "try {",
+      "\t${1}",
+      "} catch (${2:exType} ${3:exName}) {",
+      "\t${4}",
+      "}$0"
+    ],
+    "description": "Try-catch block"
+  },
+  "trycatchfinally": {
+    "prefix": [
+      "tryfinally",
+      "trycatchfinally"
+    ],
+    "body": [
+      "try {",
+      "\t${1}",
+      "} catch (${2:exType} ${3:exName}) {",
+      "\t${4}",
+      "} finally {",
+      "\t${5}",
+      "}$0"
+    ],
+    "description": "Try-catch-finally block"
+  },
+  "catch": {
+    "prefix": "catch",
+    "body": [
+      "catch (${2:exType} ${3:exName}) {",
+      "\t${4}",
+      "}$0"
+    ],
+    "description": "Catch block"
+  },
+  "cfcomponent": {
+    "prefix": "cfcomponent",
+    "body": [
+      "<cfcomponent output=\"false\"${1: displayname=\"\"}>",
+      "\t$0",
+      "</cfcomponent>"
+    ],
+    "description": "CFML Component tag block"
+  },
+  "cffunction": {
+    "prefix": "cffunction",
+    "body": [
+      "<cffunction name=\"${1:name}\" access=\"${2:public}\" returntype=\"${3:any}\" output=\"false\">",
+      "\t$0",
+      "</cffunction>"
+    ],
+    "description": "CFML Function tag block"
+  },
+  "cfargument": {
+    "prefix": "cfargument",
+    "body": "<cfargument name=\"${1:name}\" type=\"${2:any}\" required=\"${3:false}\"$0>",
+    "description": "CFML Function argument tag"
+  },
+  "cfquery": {
+    "prefix": "cfquery",
+    "body": [
+      "<cfquery name=\"${1:qryResult}\" datasource=\"${2:dsn}\">",
+      "\tSELECT ${3:*}",
+      "\tFROM ${4:table}",
+      "</cfquery>$0"
+    ],
+    "description": "CFML SQL Query tag block"
+  },
+  "cfqueryparam": {
+    "prefix": "cfqueryparam",
+    "body": "<cfqueryparam value=\"#${1:value}#\" cfsqltype=\"cf_sql_${2:varchar}\">$0",
+    "description": "CFML Query parameter"
+  },
+  "cfoutput": {
+    "prefix": "cfoutput",
+    "body": [
+      "<cfoutput>",
+      "\t$0",
+      "</cfoutput>"
+    ],
+    "description": "CFML Output block"
+  },
+  "cfif": {
+    "prefix": "cfif",
+    "body": [
+      "<cfif ${1:condition}>",
+      "\t$0",
+      "</cfif>"
+    ],
+    "description": "CFML If block"
+  },
+  "cfloop": {
+    "prefix": "cfloop",
+    "body": [
+      "<cfloop ${1:array=\"#items#\" item=\"item\"}>",
+      "\t$0",
+      "</cfloop>"
+    ],
+    "description": "CFML Loop block"
+  },
+  "cfset": {
+    "prefix": "cfset",
+    "body": "<cfset ${1:varName} = ${2:value}>$0",
+    "description": "CFML Set variable"
+  },
+  "cfparam": {
+    "prefix": "cfparam",
+    "body": "<cfparam name=\"${1:name}\" type=\"${2:any}\" default=\"${3:}\">$0",
+    "description": "CFML Parameter default"
+  },
+  "cfdump": {
+    "prefix": "cfdump",
+    "body": "<cfdump var=\"#${1:var}#\"${2: abort}>$0",
+    "description": "CFML Dump variable"
+  },
+  "cfscript": {
+    "prefix": "cfscript",
+    "body": [
+      "<cfscript>",
+      "\t$0",
+      "</cfscript>"
+    ],
+    "description": "CFML Script block"
+  },
+  "cftry": {
+    "prefix": "cftry",
+    "body": [
+      "<cftry>",
+      "\t$1",
+      "\t<cfcatch type=\"${2:any}\">",
+      "\t\t$0",
+      "\t</cfcatch>",
+      "</cftry>"
+    ],
+    "description": "CFML Try/Catch block"
+  }
+}

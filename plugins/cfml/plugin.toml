@@ -1,0 +1,321 @@
+id = "cfmleditor.cfml"
+name = "CFML"
+version = "0.1.0"
+description = "CFML and CFScript language support converted from cfmleditor: syntax highlighting, outline, folding, SQL/JS/CSS injections, embedded CFDocs hover/completion/signature help, parameter inlay hints, CFC workspace indexing, snippets, file templates, and optional clif LSP/DAP integration."
+authors = ["cfmleditor contributors", "openidea-cfml"]
+homepage = "https://github.com/cfmleditor/cfmleditor"
+license = "MIT"
+change-notes = "0.1.0 — Initial conversion of cfmleditor for OpenIDEA: CFML & CFScript language definitions, 972 embedded CFDocs tags/functions, syntax/outline/folding/injections, completion, hover, signature help, inlay hints, go-to-definition, document indexer, explorer tool window, snippets, templates, and MCP tools."
+categories = ["languages", "frameworks", "tools"]
+icon = "icons/cfml.svg"
+icon-dark = "icons/cfml_dark.svg"
+engines.openidea = "^1.22"
+wasm = "dist/plugin.wasm"
+activation = [
+    "on-language:cfml",
+    "on-language:cfs",
+    "on-command:*",
+    "on-view:cfml-explorer",
+    "on-event:file-saved",
+]
+
+[capabilities]
+required = [
+    "project.read",
+    "editor.read",
+    "editor.write",
+    "events",
+]
+optional = [
+    "project.write",
+    "process:clif",
+]
+
+[capabilities.reasons]
+"project.read" = "Index workspace .cfc/.cfm/.cfml/.cfs files for CFC completion, hover, navigation, Search Everywhere, and the CFML Components tool window."
+"editor.read" = "Read the active CFML/CFScript buffer for DocBlock generation, matching tag lookup, and comment/dump helpers."
+"editor.write" = "Apply edits for Toggle CFML Comment, Insert cfdump/writeDump, and Generate DocBlock Comment."
+"events" = "Listen for file-saved events to refresh the workspace CFC component index and explorer view."
+"project.write" = "Reserved for future CFML refactoring and scaffolding actions."
+"process:clif" = "Optional external clif language server and debugger integration when clif is installed."
+
+[[contributes.languages]]
+path = "languages/cfml.toml"
+
+[[contributes.languages]]
+path = "languages/cfs.toml"
+
+[[contributes.fileIcons]]
+id = "cfml-file"
+patterns = ["*.cfm", "*.cfml"]
+icon = "icons/cfml.svg"
+iconDark = "icons/cfml_dark.svg"
+
+[[contributes.fileIcons]]
+id = "cfc-file"
+patterns = ["*.cfc"]
+icon = "icons/cfc.svg"
+
+[[contributes.fileIcons]]
+id = "cfs-file"
+patterns = ["*.cfs"]
+icon = "icons/cfs.svg"
+
+[[contributes.commands]]
+id = "open-cfdocs"
+title = "CFML: Open CFDocs for Current Word"
+category = "CFML"
+when = "editorLang == cfml || editorLang == cfs"
+
+[[contributes.commands]]
+id = "open-engine-docs"
+title = "CFML: Open Engine Docs for Current Word"
+category = "CFML"
+when = "editorLang == cfml || editorLang == cfs"
+
+[[contributes.commands]]
+id = "open-application-file"
+title = "CFML: Open Active Application File"
+category = "CFML"
+when = "editorLang == cfml || editorLang == cfs"
+
+[[contributes.commands]]
+id = "go-to-matching-tag"
+title = "CFML: Go to Matching Tag"
+category = "CFML"
+when = "editorLang == cfml"
+
+[[contributes.commands]]
+id = "copy-package"
+title = "CFML: Copy CFC Package Path"
+category = "CFML"
+
+[[contributes.commands]]
+id = "insert-cfdump"
+title = "CFML: Insert cfdump / writeDump"
+category = "CFML"
+when = "editorLang == cfml || editorLang == cfs"
+
+[[contributes.commands]]
+id = "toggle-cfml-comment"
+title = "CFML: Toggle CFML Comment"
+category = "CFML"
+when = "editorLang == cfml || editorLang == cfs"
+
+[[contributes.commands]]
+id = "fold-all-functions"
+title = "CFML: Show Function Summary"
+category = "CFML"
+when = "editorLang == cfml || editorLang == cfs"
+
+[[contributes.commands]]
+id = "reindex-workspace"
+title = "CFML: Refresh Workspace Component Cache"
+category = "CFML"
+
+[[contributes.commands]]
+id = "generate-code-map"
+title = "CFML: Generate Code Map"
+category = "CFML"
+
+[[contributes.commands]]
+id = "show-code-map-stats"
+title = "CFML: Show Code Map Statistics"
+category = "CFML"
+
+[[contributes.commands]]
+id = "generate-docblock"
+title = "CFML: Generate DocBlock Comment"
+category = "CFML"
+when = "editorLang == cfml || editorLang == cfs"
+
+[[contributes.menus]]
+menu = "tools"
+command = "reindex-workspace"
+
+[[contributes.menus]]
+menu = "tools"
+command = "generate-code-map"
+
+[[contributes.menus]]
+menu = "tools"
+command = "show-code-map-stats"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "open-cfdocs"
+when = "editorLang == cfml || editorLang == cfs"
+submenu = "CFML"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "open-engine-docs"
+when = "editorLang == cfml || editorLang == cfs"
+submenu = "CFML"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "open-application-file"
+when = "editorLang == cfml || editorLang == cfs"
+submenu = "CFML"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "go-to-matching-tag"
+when = "editorLang == cfml"
+submenu = "CFML"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "copy-package"
+when = "editorLang == cfml"
+submenu = "CFML"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "insert-cfdump"
+when = "editorLang == cfml || editorLang == cfs"
+submenu = "CFML"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "toggle-cfml-comment"
+when = "editorLang == cfml || editorLang == cfs"
+submenu = "CFML"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "generate-docblock"
+when = "editorLang == cfml || editorLang == cfs"
+submenu = "CFML"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "copy-package"
+submenu = "CFML"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "reindex-workspace"
+submenu = "CFML"
+
+[[contributes.keymaps]]
+command = "insert-cfdump"
+key = "Ctrl+Shift+D"
+mac = "Ctrl+Shift+D"
+
+[[contributes.keymaps]]
+command = "open-cfdocs"
+key = "Ctrl+Alt+F1"
+mac = "Meta+Alt+F1"
+
+[[contributes.statusBar]]
+id = "cfml-status"
+text = "CFML"
+tooltip = "Refresh CFML Workspace Component Cache"
+command = "reindex-workspace"
+align = "right"
+priority = 190
+
+[contributes.settings]
+title = "CFML"
+
+[[contributes.settings.pages]]
+id = "general"
+title = "General & Engine"
+schema = "settings/general.schema.json"
+actions = [
+    { title = "Refresh Workspace Components", command = "reindex-workspace" },
+    { title = "Generate Code Map", command = "generate-code-map" },
+]
+
+[[contributes.settings.pages]]
+id = "editor"
+title = "Editor & Completion"
+schema = "settings/editor.schema.json"
+
+[[contributes.views]]
+id = "cfml-explorer"
+title = "CFML Components"
+icon = "icons/cfml.svg"
+location = "bottom"
+
+[[contributes.providers]]
+kinds = [
+    "completion",
+    "hover",
+    "inlay-hints",
+    "semantic-tokens",
+    "diagnostics",
+    "code-actions",
+    "definition",
+    "type-definition",
+    "signature-help",
+    "document-links",
+    "document-symbols",
+    "folding",
+    "colors",
+    "selection-ranges",
+    "injections",
+]
+languages = ["cfml", "cfs"]
+
+[[contributes.searchCategories]]
+id = "cfml-symbols"
+title = "CFML Symbols"
+
+[[contributes.documentIndexers]]
+extensions = ["cfc", "cfm", "cfml", "cfs"]
+
+[[contributes.snippets]]
+language = "cfml"
+path = "snippets/cfml.json"
+
+[[contributes.snippets]]
+language = "cfs"
+path = "snippets/cfs.json"
+
+[[contributes.fileTemplates]]
+id = "cfml-component"
+name = "CFML Component (.cfc)"
+extension = "cfc"
+path = "templates/component.cfc"
+
+[[contributes.fileTemplates]]
+id = "cfml-interface"
+name = "CFML Interface (.cfc)"
+extension = "cfc"
+path = "templates/interface.cfc"
+
+[[contributes.fileTemplates]]
+id = "cfml-template"
+name = "CFML Template (.cfm)"
+extension = "cfm"
+path = "templates/template.cfm"
+
+[[contributes.fileTemplates]]
+id = "cfml-script"
+name = "CFScript File (.cfs)"
+extension = "cfs"
+path = "templates/script.cfs"
+
+[[contributes.fileTemplates]]
+id = "cfml-application"
+name = "CFML Application.cfc"
+extension = "cfc"
+fileName = "Application.cfc"
+path = "templates/application.cfc"
+
+[[contributes.mcpTools]]
+name = "cfml_lookup_docs"
+description = "Looks up documentation, parameters, syntax, and engine compatibility for any CFML tag or built-in function from embedded CFDocs."
+inputSchema = "mcp/cfml_lookup_docs.schema.json"
+readOnly = true
+destructive = false
+
+[[contributes.mcpTools]]
+name = "cfml_workspace_components"
+description = "Lists indexed CFML components (.cfc), their dotted package paths, methods, and properties in the open project."
+inputSchema = "mcp/cfml_workspace_components.schema.json"
+readOnly = true
+destructive = false

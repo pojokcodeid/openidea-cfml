@@ -1,0 +1,353 @@
+use cfml_core::catalog::{CfmlEngine, catalog};
+use cfml_core::features::{
+    CompletionOptions, build_docblock_for_line, build_workspace_cfc, complete,
+    compute_code_map_stats, diagnostics, document_links, find_definition, find_matching_tag,
+    hover, inlay_hints, path_to_cfc_package, signature_help, toggle_comment_edit,
+};
+use cfml_core::lexer::lex;
+use cfml_core::parser::parse;
+use cfml_core::syntax::{build_folds, build_highlights, build_injections, build_outline};
+use cfml_core::{LineIndex, TextPos, TextSpan};
+
+#[test]
+fn embedded_cfdocs_loads_tags_and_functions() {
+    let cat = catalog();
+    assert!(cat.entries.len() > 900);
+    let cfquery = cat.get_tag("cfquery").expect("cfquery tag");
+    assert!(cfquery.is_tag());
+    assert!(cfquery.params.iter().any(|p| p.name == "datasource"));
+    let arr_append = cat.get_function("arrayAppend").expect("arrayAppend fn");
+    assert!(arr_append.is_function());
+    assert_eq!(arr_append.returns, "boolean");
+    assert!(!cat.get_member_functions("append").is_empty());
+}
+
+#[test]
+fn lexes_template_with_sql_js_css_injections_and_cfscript() {
+    let src = r##"<!--- Header comment --->
+<cfquery name="qUsers" datasource="app">
+    SELECT id, name FROM users WHERE id = <cfqueryparam value="#url.id#" cfsqltype="cf_sql_integer">
+</cfquery>
+<cfscript>
+    function greet(required string name) {
+        return "Hello #arguments.name#";
+    }
+</cfscript>
+<style>.btn { color: #ff6600; }</style>
+<script>console.log("hi");</script>
+"##;
+    let l = lex(src, false);
+    assert!(!l.is_script_file);
+    let hl = build_highlights(&l);
+    assert!(hl.windows(2).all(|w| w[0].range.end <= w[1].range.start));
+    assert!(hl
+        .iter()
+        .all(|t| src.is_char_boundary(t.range.start) && src.is_char_boundary(t.range.end)));
+
+    let inj = build_injections(&l);
+    let langs: Vec<_> = inj.iter().map(|i| i.language).collect();
+    assert!(langs.contains(&"sql"));
+    assert!(langs.contains(&"css"));
+    assert!(langs.contains(&"javascript"));
+
+    let folds = build_folds(src, &l);
+    assert!(!folds.is_empty());
+}
+
+#[test]
+fn parses_script_cfc_accessors_docblock_and_outline() {
+    let src = r#"/**
+ * User domain service.
+ */
+component accessors="true" extends="models.BaseService" {
+    property name="userName" type="string" hint="Login handle";
+
+    /**
+     * Finds a user by id.
+     * @param id Numeric user id
+     * @return struct
+     */
+    public struct function findById(required numeric id) {
+        var helper = new models.Helper();
+        return helper.load(arguments.id);
+    }
+}
+"#;
+    let l = lex(src, false);
+    assert!(l.is_script_file);
+    let p = parse(src, &l);
+    let comp = p.component.as_ref().expect("component");
+    assert_eq!(comp.extends.as_deref(), Some("models.BaseService"));
+    assert!(comp.accessors);
+    assert_eq!(p.properties.len(), 1);
+    // Explicit findById + implicit getUserName + setUserName
+    assert!(p.find_function("findById").is_some());
+    assert!(p.find_function("getUserName").is_some());
+    assert!(p.find_function("setUserName").is_some());
+
+    let outline = build_outline("/proj/models/UserService.cfc", &p, true);
+    assert_eq!(outline[0].name, "UserService");
+    assert!(outline.len() >= 5);
+}
+
+#[test]
+fn parses_tag_cfc_and_detects_matching_and_unclosed_tags() {
+    let src = r#"<cfcomponent output="false">
+    <cffunction name="hello" access="public" returntype="string">
+        <cfargument name="who" type="string" required="true">
+        <cfreturn "hi " & arguments.who>
+    </cffunction>
+</cfcomponent>
+"#;
+    let l = lex(src, false);
+    assert!(!l.is_script_file);
+    let p = parse(src, &l);
+    let f = p.find_function("hello").expect("hello fn");
+    assert_eq!(f.params.len(), 1);
+    assert_eq!(f.params[0].name, "who");
+
+    let diags = diagnostics(src, &l, CfmlEngine::All);
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+
+    let open_at = src.find("<cffunction").unwrap() + 2;
+    let close_at = find_matching_tag(&l, open_at).expect("matching closing tag");
+    assert!(src[close_at..].starts_with("cffunction>"));
+
+    let bad = "<cfif true>\n<cfoutput>hi\n</cfif>";
+    let bad_lex = lex(bad, false);
+    let bad_diags = diagnostics(bad, &bad_lex, CfmlEngine::All);
+    assert!(bad_diags.iter().any(|d| d.code == "cfml-unclosed-tag"));
+}
+
+#[test]
+fn hover_signature_help_inlay_hints_and_completion_work() {
+    let helper_src = r#"component {
+    public struct function load(required numeric id, boolean includeMeta = false) {
+        return {};
+    }
+}
+"#;
+    let main_src = r#"component {
+    public void function run() {
+        var helper = new models.Helper();
+        helper.load(42, true);
+        arrayAppend([], 1);
+        var x = cgi.REMOTE_ADDR;
+    }
+}
+"#;
+    let helper_cfc = build_workspace_cfc(
+        "/proj",
+        "/proj/models/Helper.cfc",
+        "models/Helper.cfc",
+        helper_src,
+        "",
+    )
+    .unwrap();
+    let cfcs = vec![helper_cfc];
+
+    let l = lex(main_src, false);
+    let p = parse(main_src, &l);
+    let lines = LineIndex::new(main_src);
+
+    // Hover on `arrayAppend`
+    let app_pos = lines.pos_at(main_src, main_src.find("arrayAppend").unwrap() + 2);
+    let h = hover(main_src, &l, &p, app_pos, CfmlEngine::All, &cfcs).expect("hover");
+    assert!(h.markdown.contains("arrayAppend"));
+
+    // Hover on `cgi.REMOTE_ADDR`
+    let cgi_pos = lines.pos_at(main_src, main_src.find("REMOTE_ADDR").unwrap() + 2);
+    let h_cgi = hover(main_src, &l, &p, cgi_pos, CfmlEngine::All, &cfcs).expect("cgi hover");
+    assert!(h_cgi.markdown.contains("CGI.REMOTE_ADDR"));
+
+    // Hover on `helper.load`
+    let load_pos = lines.pos_at(main_src, main_src.find("load(").unwrap() + 1);
+    let h_load = hover(main_src, &l, &p, load_pos, CfmlEngine::All, &cfcs).expect("cfc method hover");
+    assert!(h_load.markdown.contains("models.Helper"));
+
+    // Signature help inside `helper.load(42, |true)`
+    let sig_pos = lines.pos_at(main_src, main_src.find("true)").unwrap());
+    let sig = signature_help(main_src, &p, sig_pos, CfmlEngine::All, &cfcs).expect("sig help");
+    assert_eq!(sig.active_parameter, 1);
+    assert!(sig.signatures[0].label.contains("load("));
+
+    // Inlay hints for `helper.load(42, true)`
+    let full_span = TextSpan::new(TextPos::new(0, 0), TextPos::new(20, 0));
+    let hints = inlay_hints(
+        main_src,
+        &l,
+        &p,
+        full_span,
+        true,
+        Some("Main"),
+        &cfcs,
+    );
+    assert!(hints.iter().any(|h| h.label == "Main"));
+    assert!(hints.iter().any(|h| h.label == "id:"));
+    assert!(hints.iter().any(|h| h.label == "includeMeta:"));
+
+    // Go to definition on `helper.load`
+    let defs = find_definition("/proj/Main.cfc", main_src, &p, load_pos, &cfcs, |_| None);
+    assert_eq!(defs.len(), 1);
+    assert_eq!(defs[0].path, "/proj/models/Helper.cfc");
+
+    // Completion after `cgi.`
+    let dot_src = "component { function f() { cgi.";
+    let dot_lex = lex(dot_src, false);
+    let dot_parsed = parse(dot_src, &dot_lex);
+    let items = complete(
+        dot_src,
+        &dot_lex,
+        &dot_parsed,
+        TextPos::new(0, dot_src.len() as u32),
+        &CompletionOptions::default(),
+        &cfcs,
+        &[],
+    );
+    assert!(items.iter().any(|i| i.label == "REQUEST_METHOD"));
+}
+
+#[test]
+fn package_path_and_comment_toggle_work() {
+    assert_eq!(
+        path_to_cfc_package("/proj", "/proj/www/models/User.cfc", "www").as_deref(),
+        Some("models.User")
+    );
+
+    let tag_src = "<cfoutput>hello</cfoutput>";
+    let tag_lex = lex(tag_src, false);
+    let (_, rep) = toggle_comment_edit(tag_src, &tag_lex, 0, 0).unwrap();
+    assert_eq!(rep, "<!--- <cfoutput>hello</cfoutput> --->");
+
+    let script_src = "var x = 1;";
+    let script_lex = lex(script_src, true);
+    let (_, rep2) = toggle_comment_edit(script_src, &script_lex, 0, 0).unwrap();
+    assert_eq!(rep2, "// var x = 1;");
+}
+
+#[test]
+fn inheritance_chain_cycle_guard_and_chained_return_types() {
+    let grand_src = "component {\n  public string function grandMethod(required numeric code) {\n    return \"ok\";\n  }\n}\n";
+    let parent_src = "component extends=\"models.Grand\" {\n  property models.User userModel;\n  public models.User function getUser(required numeric id) {\n    return new models.User();\n  }\n}\n";
+    let child_src = "component extends=\"models.Parent\" {\n  public string function runChild() {\n    return super.grandMethod(7);\n  }\n}\n";
+    let user_src = "component {\n  public string function getDisplayName() {\n    return \"Ada\";\n  }\n}\n";
+    let cycle_a = "component extends=\"models.CycleB\" {}\n";
+    let cycle_b = "component extends=\"models.CycleA\" {}\n";
+
+    let cfcs = vec![
+        build_workspace_cfc("/proj", "/proj/models/Grand.cfc", "models/Grand.cfc", grand_src, "").unwrap(),
+        build_workspace_cfc("/proj", "/proj/models/Parent.cfc", "models/Parent.cfc", parent_src, "").unwrap(),
+        build_workspace_cfc("/proj", "/proj/models/Child.cfc", "models/Child.cfc", child_src, "").unwrap(),
+        build_workspace_cfc("/proj", "/proj/models/User.cfc", "models/User.cfc", user_src, "").unwrap(),
+        build_workspace_cfc("/proj", "/proj/models/CycleA.cfc", "models/CycleA.cfc", cycle_a, "").unwrap(),
+        build_workspace_cfc("/proj", "/proj/models/CycleB.cfc", "models/CycleB.cfc", cycle_b, "").unwrap(),
+    ];
+
+    // Shorthand dotted property type: `property models.User userModel;`
+    let parent_cfc = cfcs.iter().find(|c| c.dotted_path == "models.Parent").unwrap();
+    assert_eq!(parent_cfc.parsed.properties[0].prop_type, "models.User");
+
+    // Child `super.grandMethod` resolves across Parent -> Grand with exact line/col span
+    let child_lex = lex(child_src, false);
+    let child_parsed = parse(child_src, &child_lex);
+    let child_lines = LineIndex::new(child_src);
+    let gm_pos = child_lines.pos_at(child_src, child_src.find("grandMethod").unwrap() + 2);
+    let defs = find_definition("/proj/models/Child.cfc", child_src, &child_parsed, gm_pos, &cfcs, |_| None);
+    assert_eq!(defs.len(), 1);
+    assert_eq!(defs[0].path, "/proj/models/Grand.cfc");
+    assert_eq!(defs[0].span.start.line, 1);
+
+    let h = hover(child_src, &child_lex, &child_parsed, gm_pos, CfmlEngine::All, &cfcs).unwrap();
+    assert!(h.markdown.contains("models.Grand"));
+
+    // Cycle-guarded completion on `CycleA`
+    let cyc_src = "component { function test() { var a = new models.CycleA(); a.";
+    let cyc_lex = lex(cyc_src, false);
+    let cyc_parsed = parse(cyc_src, &cyc_lex);
+    let _ = complete(
+        cyc_src,
+        &cyc_lex,
+        &cyc_parsed,
+        TextPos::new(0, cyc_src.len() as u32),
+        &CompletionOptions::default(),
+        &cfcs,
+        &[],
+    );
+
+    // Chained return type inference: `var u = svc.getUser(1); u.getDisplayName()`
+    let caller_src = "component {\n  public void function demo() {\n    var svc = new models.Child();\n    var u = svc.getUser(1);\n    u.getDisplayName();\n    svc.grandMethod(9);\n  }\n}\n";
+    let caller_lex = lex(caller_src, false);
+    let caller_parsed = parse(caller_src, &caller_lex);
+    let caller_lines = LineIndex::new(caller_src);
+    let disp_pos = caller_lines.pos_at(caller_src, caller_src.find("getDisplayName").unwrap() + 2);
+    let disp_defs = find_definition("/proj/Caller.cfc", caller_src, &caller_parsed, disp_pos, &cfcs, |_| None);
+    assert_eq!(disp_defs.len(), 1);
+    assert_eq!(disp_defs[0].path, "/proj/models/User.cfc");
+    assert_eq!(disp_defs[0].span.start.line, 1);
+
+    let grand_call_pos = caller_lines.pos_at(caller_src, caller_src.find("grandMethod").unwrap() + 2);
+    let grand_sig = signature_help(caller_src, &caller_parsed, caller_lines.pos_at(caller_src, caller_src.find("9)").unwrap()), CfmlEngine::All, &cfcs).unwrap();
+    assert!(grand_sig.signatures[0].label.contains("grandMethod("));
+    let _ = grand_call_pos;
+
+    let hints = inlay_hints(
+        caller_src,
+        &caller_lex,
+        &caller_parsed,
+        TextSpan::new(TextPos::new(0, 0), TextPos::new(10, 0)),
+        true,
+        None,
+        &cfcs,
+    );
+    assert!(hints.iter().any(|x| x.label == "code:"));
+}
+
+#[test]
+fn expression_tags_cfobject_cfinvoke_and_docblock_work() {
+    let svc_src = "component {\n  public string function ping(required string host) {\n    return arguments.host;\n  }\n}\n";
+    let cfcs = vec![
+        build_workspace_cfc("/proj", "/proj/models/Svc.cfc", "models/Svc.cfc", svc_src, "").unwrap(),
+    ];
+
+    // Completion inside `<cfset svc.` must suggest `ping`
+    let cfset_src = "<cfset svc = new models.Svc()>\n<cfset svc.";
+    let cfset_lex = lex(cfset_src, false);
+    let cfset_parsed = parse(cfset_src, &cfset_lex);
+    let items = complete(
+        cfset_src,
+        &cfset_lex,
+        &cfset_parsed,
+        TextPos::new(1, "<cfset svc.".len() as u32),
+        &CompletionOptions::default(),
+        &cfcs,
+        &[],
+    );
+    assert!(items.iter().any(|i| i.label == "ping"));
+
+    // `<cfobject>` and `<cfinvoke>` references and definition
+    let tag_src = "<cfobject component=\"models.Svc\" name=\"obj\">\n<cfset obj.ping(\"a\")>\n<cfinvoke component=\"models.Svc\" method=\"ping\">\n";
+    let tag_lex = lex(tag_src, false);
+    let tag_parsed = parse(tag_src, &tag_lex);
+    let links = document_links(tag_src, &tag_parsed, &cfcs, |_| None);
+    assert_eq!(links.len(), 2);
+
+    let lines = LineIndex::new(tag_src);
+    let ping_pos = lines.pos_at(tag_src, tag_src.find("ping(").unwrap() + 1);
+    let defs = find_definition("/proj/test.cfm", tag_src, &tag_parsed, ping_pos, &cfcs, |_| None);
+    assert_eq!(defs.len(), 1);
+    assert_eq!(defs[0].path, "/proj/models/Svc.cfc");
+    assert_eq!(defs[0].span.start.line, 1);
+
+    // DocBlock generator
+    let svc_lex = lex(svc_src, false);
+    let svc_parsed = parse(svc_src, &svc_lex);
+    let (title, _, block) = build_docblock_for_line(svc_src, &svc_lex, &svc_parsed, 1).unwrap();
+    assert!(title.contains("ping"));
+    assert!(block.contains("@param host string"));
+    assert!(block.contains("@return string"));
+
+    let stats = compute_code_map_stats(&cfcs, &["models/Svc.cfc".into(), "index.cfm".into()]);
+    assert_eq!(stats.components, 1);
+    assert_eq!(stats.templates, 1);
+    assert_eq!(stats.explicit_functions, 1);
+}

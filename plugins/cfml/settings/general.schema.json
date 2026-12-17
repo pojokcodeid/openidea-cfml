@@ -1,0 +1,33 @@
+{
+  "properties": {
+    "engineName": {
+      "type": "string",
+      "title": "CFML engine",
+      "description": "Filter CFDocs tags, functions, and documentation links for this CFML engine.",
+      "enum": ["all", "coldfusion", "lucee", "railo", "openbd"],
+      "default": "all",
+      "group": "Engine & Project"
+    },
+    "webroot": {
+      "type": "string",
+      "title": "Webroot subfolder",
+      "description": "Relative subfolder used as the webroot (e.g. 'www', 'public', 'src') when resolving CFC dotted package paths.",
+      "default": "",
+      "group": "Engine & Project"
+    },
+    "indexComponents": {
+      "type": "boolean",
+      "title": "Index workspace CFC components",
+      "description": "Scan .cfc files in the project for component path completion, hover, signature help, and Go to Definition.",
+      "default": true,
+      "group": "Indexing"
+    },
+    "enableDiagnostics": {
+      "type": "boolean",
+      "title": "Enable CFML structural diagnostics",
+      "description": "Report unclosed CFML tags, unexpected closing tags, and discouraged tags while editing.",
+      "default": true,
+      "group": "Inspections"
+    }
+  }
+}

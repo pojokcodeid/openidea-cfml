@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "CFML tag or function name to look up in CFDocs (e.g. 'cfquery', 'arrayAppend', 'queryExecute')."
+    },
+    "engine": {
+      "type": "string",
+      "description": "Optional engine filter: all, coldfusion, lucee, railo, openbd."
+    }
+  },
+  "required": ["name"],
+  "additionalProperties": false
+}

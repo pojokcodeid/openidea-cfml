@@ -1,0 +1,69 @@
+{
+  "properties": {
+    "suggestGlobalFunctions": {
+      "type": "boolean",
+      "title": "Suggest global CFML functions",
+      "description": "Include CFDocs built-in functions in code completion.",
+      "default": true,
+      "group": "Completion"
+    },
+    "suggestGlobalTags": {
+      "type": "boolean",
+      "title": "Suggest global CFML tags",
+      "description": "Include CFDocs <cf...> tags in code completion.",
+      "default": true,
+      "group": "Completion"
+    },
+    "tagAttributeQuoteType": {
+      "type": "string",
+      "title": "Tag attribute quote style",
+      "description": "Quote character inserted when completing CFML tag attributes.",
+      "enum": ["double", "single", "none"],
+      "default": "double",
+      "group": "Completion"
+    },
+    "tagIncludeAttributes": {
+      "type": "string",
+      "title": "Tag snippet attributes",
+      "description": "Which attributes to insert when completing a CFML tag.",
+      "enum": ["required", "none", "all"],
+      "default": "required",
+      "group": "Completion"
+    },
+    "globalFunctionsFirstLetterUpper": {
+      "type": "boolean",
+      "title": "Capitalize global function first letter",
+      "description": "Suggest built-in functions with an uppercase first letter (e.g. ArrayAppend).",
+      "default": false,
+      "group": "Completion"
+    },
+    "parameterNameInlayHints": {
+      "type": "boolean",
+      "title": "Show parameter name inlay hints",
+      "description": "Show parameter names inline before positional CFML call arguments.",
+      "default": true,
+      "group": "Inlay Hints"
+    },
+    "componentPathInlayHint": {
+      "type": "boolean",
+      "title": "Show CFC dotted path inlay hint",
+      "description": "Display the resolved dotted component path next to component declarations.",
+      "default": true,
+      "group": "Inlay Hints"
+    },
+    "showImplicitFunctions": {
+      "type": "boolean",
+      "title": "Show implicit getters/setters in Outline",
+      "description": "Include synthesized accessor methods for properties when accessors=\"true\" or persistent=\"true\".",
+      "default": true,
+      "group": "Structure"
+    },
+    "semanticHighlighting": {
+      "type": "boolean",
+      "title": "Enable semantic token overlay",
+      "description": "Provide additional semantic tokens for CFML scopes and built-in functions.",
+      "default": true,
+      "group": "Highlighting"
+    }
+  }
+}

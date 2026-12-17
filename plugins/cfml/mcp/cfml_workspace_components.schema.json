@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "filter": {
+      "type": "string",
+      "description": "Optional case-insensitive substring filter on dotted component path."
+    }
+  },
+  "additionalProperties": false
+}
