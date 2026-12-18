@@ -24,12 +24,150 @@ Standalone [OpenIDEA](https://openidea.sh) WebAssembly component plugin (`wasm32
   - **CFML Components** tool window (`cfml-explorer`) with click-to-jump to component/property/method definitions.
   - Snippets (`snippets/cfml.json`, `snippets/cfs.json`) and 5 file templates (`component.cfc`, `interface.cfc`, `template.cfm`, `script.cfs`, `Application.cfc`).
   - MCP tools: `cfml_lookup_docs`, `cfml_workspace_components`.
+- **Formatter**: `box cfformat` integration with configurable settings file, Reformat Code and format-on-save — see [Setup Guide §5](#5-formatting-with-cfformat).
 
-## Build, Test & Link in OpenIDEA
+---
+
+## Setup Guide
+
+From a fresh checkout to a working formatter, in order.
+
+### 1. Install the plugin
+
+The plugin is not on the OpenIDEA marketplace yet, so it is built and installed from source.
+
+**Requirements**
+
+- Rust with the `wasm32-wasip2` target (`./scripts/build.sh` installs it automatically).
+- OpenIDEA desktop (this guide uses the macOS app-data path; on Windows it is under `%APPDATA%\ai.l0ng.openidea`).
+
+**Build**
+
+```sh
+cargo test --workspace   # unit + MockHost integration tests
+./scripts/build.sh       # → plugins/cfml/dist/plugin.wasm
+```
+
+**Install or update the package**
+
+The installed copy lives under OpenIDEA's app-data directory. The small file `active` names the current version directory (it changes with every install):
+
+```sh
+P="$HOME/Library/Application Support/ai.l0ng.openidea/plugins/cfmleditor.cfml"
+ACTIVE="$(cat "$P/active")"        # e.g. 0.1.0~18f23beb16734298-28573
+
+cp plugins/cfml/dist/plugin.wasm   "$P/$ACTIVE/dist/plugin.wasm"
+cp plugins/cfml/plugin.toml        "$P/$ACTIVE/plugin.toml"
+cp plugins/cfml/settings/*.json    "$P/$ACTIVE/settings/"
+rm -f "$P/$ACTIVE/.package-hash"   # let the host re-hash (see below)
+```
+
+Restart OpenIDEA afterwards.
+
+> **Always delete `.package-hash` after replacing files.** Contribution caches are keyed by the package hash, so a stale hash makes the host keep reading the old manifest — for example the `formatting` provider never appears in the formatter settings.
+
+For day-to-day development you can skip the copy entirely and use the plugin tool instead:
+
+```sh
+openidea-plugin link plugins/cfml
+```
+
+### 2. Grant permissions
+
+The first install shows a consent dialog listing every permission — accept it.
+
+Later, when a new optional capability is added (as with `process:box` for the formatter), grant it by hand:
+
+1. **Settings → Plugins** and switch to the **Installed** tab (the *Marketplace* tab is shown first).
+2. Click **CFML** in the list — the details pane opens on the right.
+3. Scroll to the **Permissions** section and check **`process:box`**.
+4. On the same row click **Choose executable…** and select your `box` binary, for example `/Users/you/Office/dataon_code/box`.
+
+Step 4 is not optional: `box` is usually **not** on the application's own `PATH`, so the automatic resolution fails. The permission alone then stays unusable.
+
+### 3. Snippets & Live Templates
+
+CFML/CFScript snippets appear in the completion popup; the whole set can be browsed under **Settings → Editor → Live Templates**.
+
+**Known issue** — [l0ng-ai/openidea#10917](https://github.com/l0ng-ai/openidea/issues/10917): snippets contributed by a plugin are not registered while Settings opens in a separate window. If no CFML snippets show up:
+
+1. **Settings → Appearance** → turn **off** *Open Settings in a separate window* (Settings then opens as a dialog in the project window).
+2. Close and reopen Settings — the snippets are registered on the next load.
+
+### 4. SQL highlighting
+
+Nothing to configure: colours always come from the **active colour scheme** (no hardcoded values).
+
+- Bare identifiers inside SQL — table names after `FROM`/`JOIN`/…, column names, aliases and `:bind`/`@bind`/`$bind` parameters — are coloured by the plugin instead of rendering white.
+- Keywords, numbers, strings, comments and operators keep the colours of OpenIDEA's built-in SQL injection.
+- Works in script mode (`queryExecute("SELECT …")` inside `.cfc`/`.cfs`, `#…#` slices) and for `<cfquery>` bodies alike.
+
+### 5. Formatting with cfformat
+
+The formatter shells out to [commandbox-cfformat](https://github.com/jcberquist/commandbox-cfformat) through CommandBox.
+
+#### Prerequisites
+
+```sh
+box version                        # CommandBox 6.x must be installed
+box install commandbox-cfformat    # the cfformat module
+box help cfformat                  # lists: check, run, stats, tag-check, watch
+```
+
+Sanity check — this prints the formatted file to stdout:
+
+```sh
+box cfformat run path/to/Component.cfc
+```
+
+#### Enable it (four steps)
+
+1. **Grant `process:box` and choose the `box` executable** — [Setup Guide §2](#2-grant-permissions).
+2. **Settings → Code Style → Formatter → Plugin Formatters** — set *CFML* and *CFScript* to `cfmleditor.cfml`. The entry only shows up once an enabled plugin contributes a formatter, so restart OpenIDEA first if it is missing.
+3. **Run it**: *Reformat Code* from the Code menu, or Find Action (⌘⇧A) → “Reformat Code”.
+4. **Optionally on every save**: **Settings → Tools → Actions on Save** → turn on **Reformat code** (the `editor.formatOnSave` setting, off by default).
+
+#### Settings (Settings → CFML → Editor & Completion → *Formatting*)
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| **Format CFML with cfformat** (`cfformatEnabled`) | on | Master switch for the formatter. |
+| **cfformat settings file** (`cfformatConfig`) | empty | Absolute path (or `~/…`) to a `.cfformat.json`. When empty, the nearest `.cfformat.json` walking **up from the formatted file's folder** is used; with none found, cfformat's own defaults apply. |
+
+#### What actually happens
+
+- The buffer is copied to a staging file inside the plugin's private directory, `box cfformat run <staging> [<config>]` runs **without** `--overwrite`, and the printed result comes back as a single text edit.
+- **Files in the project are never written by the plugin** — no `._*` / `.DS_Store` litter is left behind, and undo stays one step.
+- If `box` or the permission is missing, Reformat Code shows the reason as a hint at the caret instead of failing silently.
+
+#### Limitations
+
+- **~3 seconds per run** — that is CommandBox start-up time alone (`box version` takes as long); noticeable when format-on-save is on.
+- **`.cfc` and `.cfm` only.** `.cfs` files are skipped: cfformat does not read bare CFScript outside a `component { }` wrapper (verified: it returns such files unchanged).
+- **Whole files only** — Reformat Selection is ignored, because cfformat always formats an entire file.
+
+### 6. Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Hint: *“CFML formatting needs the process:box permission…”* | `process:box` was declined or never granted. | Settings → Plugins → CFML → Permissions → check `process:box` ([§2](#2-grant-permissions)). |
+| Hint: *“box (CommandBox) was not found…”* | The executable is not on the app's `PATH`, or was never chosen. | Install CommandBox, then **Choose executable…** in the same permission row. |
+| Hint: *“box cfformat: Unable to parse …”* | The file has a CFML syntax error cfformat cannot recover from. | Fix the file; the buffer is left untouched. |
+| No CFML snippets in completion | [Issue #10917](https://github.com/l0ng-ai/openidea/issues/10917): Settings in a separate window skips plugin snippets. | Settings → Appearance → *Open Settings in a separate window* **off**, reopen Settings ([§3](#3-snippets--live-templates)). |
+| No *Plugin Formatters* entry for CFML | The host still reads the old manifest. | Replace the files and delete `.package-hash` ([§1](#1-install-the-plugin)), then restart. |
+| Reformat Code does nothing and shows nothing | Format on save is off and no explicit action ran, or the formatter setting is off. | Run *Reformat Code* explicitly; check `cfformatEnabled` and `editor.formatOnSave`. |
+| Colour of SQL identifiers is wrong | Another theme overrides the `--syn-*` variables. | Pick the theme under Settings → Appearance; the plugin reads its colours only. |
+
+---
+
+## Development: Build, Test & Link
 
 ```sh
 # Run unit & MockHost integration tests
 cargo test --workspace
+
+# Lint (CI runs it with -D warnings)
+cargo clippy --workspace --all-targets
 
 # Build wasm32-wasip2 component into plugins/cfml/dist/plugin.wasm
 ./scripts/build.sh
@@ -37,3 +175,14 @@ cargo test --workspace
 # Link locally for development in OpenIDEA
 openidea-plugin link plugins/cfml
 ```
+
+Repository layout:
+
+```
+crates/cfml-core/    pure-Rust lexer, parser, features (no plugin host)
+plugins/cfml/        the plugin: manifest, providers, settings schemas, snippets
+plugins/cfml/src/format.rs   box cfformat integration (Setup Guide §5)
+scripts/build.sh     wasm build entry point
+```
+
+CI (`.github/workflows/ci.yml`) runs `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and `./scripts/build.sh` on every push and pull request.

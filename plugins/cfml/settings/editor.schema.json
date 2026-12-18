@@ -64,6 +64,20 @@
       "description": "Provide additional semantic tokens for CFML scopes and built-in functions.",
       "default": true,
       "group": "Highlighting"
+    },
+    "cfformatEnabled": {
+      "type": "boolean",
+      "title": "Format CFML with cfformat",
+      "description": "Format .cfc and .cfm files with `box cfformat run` when you use Reformat Code or turn on format on save (Settings › Tools › Actions on Save). Requires CommandBox on PATH; each run costs about 3 seconds.",
+      "default": true,
+      "group": "Formatting"
+    },
+    "cfformatConfig": {
+      "type": "string",
+      "title": "cfformat settings file",
+      "description": "Path to a .cfformat.json settings file (absolute, or starting with ~). Leave empty to use the nearest .cfformat.json found from the formatted file's folder upward, or cfformat's defaults when there is none.",
+      "default": "",
+      "group": "Formatting"
     }
   }
 }

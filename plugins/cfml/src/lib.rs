@@ -2,6 +2,7 @@
 
 mod commands;
 mod editor;
+mod format;
 mod indexing;
 mod mcp;
 mod syntax;

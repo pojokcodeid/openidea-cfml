@@ -29,6 +29,7 @@ required = [
 optional = [
     "project.write",
     "process:clif",
+    "process:box",
 ]
 
 [capabilities.reasons]
@@ -38,6 +39,7 @@ optional = [
 "events" = "Listen for file-saved events to refresh the workspace CFC component index and explorer view."
 "project.write" = "Reserved for future CFML refactoring and scaffolding actions."
 "process:clif" = "Optional external clif language server and debugger integration when clif is installed."
+"process:box" = "Run box cfformat to format CFML on demand and on save (Settings › Code Style › Formatter, and Reformat Code)."
 
 [[contributes.languages]]
 path = "languages/cfml.toml"
@@ -257,6 +259,7 @@ kinds = [
     "colors",
     "selection-ranges",
     "injections",
+    "formatting",
 ]
 languages = ["cfml", "cfs"]
 

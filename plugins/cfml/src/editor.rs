@@ -8,11 +8,11 @@ use openidea_plugin::diagnostics::DiagnosticsProvider;
 use openidea_plugin::hover::{Hover, HoverProvider};
 use openidea_plugin::inlay_hints::{InlayHint, InlayHints, InlayKind};
 use openidea_plugin::language_features::{
-    ColorInfo, Document as LfDoc, DocumentLink, DocumentSymbol, FoldRange, LanguageFeatures,
-    Parameter, ParameterLabel, Signature, SignatureHelp,
+    ColorInfo, Document as LfDoc, DocumentLink, DocumentSymbol, FormatOptions, FoldRange,
+    LanguageFeatures, Parameter, ParameterLabel, Signature, SignatureHelp,
 };
 use openidea_plugin::providers::{CodeAction, CompletionItem, CompletionKind, Document, Providers};
-use openidea_plugin::{Diagnostic, Location, Position, Range, Severity, TextEdit, host};
+use openidea_plugin::{Diagnostic, Error, Location, Position, Range, Severity, TextEdit, host};
 
 pub(crate) fn to_range(s: TextSpan) -> Range {
     Range::new(
@@ -278,6 +278,12 @@ impl DiagnosticsProvider for crate::CfmlPlugin {
 }
 
 impl LanguageFeatures for crate::CfmlPlugin {
+    /// `box cfformat run` on the staged buffer (Settings › Code Style ›
+    /// Formatter picks this plugin; `editor.formatOnSave` runs it on save).
+    fn format(&mut self, doc: &LfDoc, range: Option<Range>, _options: FormatOptions) -> Result<Vec<TextEdit>, Error> {
+        crate::format::format_document(doc, range)
+    }
+
     fn signature_help(&mut self, doc: &LfDoc, at: Position) -> Option<SignatureHelp> {
         let engine = configured_engine();
         let cfcs = self.ensure_workspace_indexed(Some(&doc.path));
