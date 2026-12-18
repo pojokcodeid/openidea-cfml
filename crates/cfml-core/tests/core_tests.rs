@@ -130,6 +130,153 @@ fn lexes_query_execute_positional_sql_and_ignores_plain_strings() {
     assert!(!inj.iter().any(|i| plain >= i.start && plain < i.end));
 }
 
+/// The category of the first `word` at or after the `after` anchor, or `None` when the host
+/// leaves that text to the injected language (which colours keywords, types and literals itself).
+fn cat_after(l: &cfml_core::lexer::LexResult, src: &str, word: &str, after: &str) -> Option<TokenCategory> {
+    let base = src
+        .find(after)
+        .unwrap_or_else(|| panic!("anchor {after:?} not found"));
+    let at = src[base..]
+        .find(word)
+        .unwrap_or_else(|| panic!("{word:?} not found after {after:?}"))
+        + base;
+    let end = at + word.len();
+    l.tokens
+        .iter()
+        .find(|t| t.start == at && t.end == end)
+        .map(|t| t.category)
+}
+
+#[test]
+fn sql_body_colours_identifiers_but_leaves_keywords_to_the_injection() {
+    // The query from the bug report, in script mode: identifiers must get a host token so the
+    // colour scheme's `type` / `variable` colours reach them, while everything the injected
+    // language already colours (keywords, types, numbers, comments, literals) stays untouched.
+    let src = r#"component {
+    public any function getLeaveExpireSoonCard() {
+        local.qry = queryExecute(
+            sql: "
+                select lt.leavename_#REQUEST.SCookie.LANG# as leavetype, egl.endvaliddate
+                from ttadempgetleave egl
+                inner join ttamleavetype lt on lt.leave_code = egl.leave_code
+                where 1 = 0 -- supaya tidak muncul di dashboard
+                and egl.emp_id = :emp_id
+                order by egl.endvaliddate
+            ",
+            params: { emp_id: {value: request.scookie.empid} }
+        );
+        return local.qry;
+    }
+}
+"#;
+    let l = lex(src, false);
+    let hl = build_highlights(&l);
+    assert!(hl.windows(2).all(|w| w[0].range.end <= w[1].range.start));
+
+    // Qualifiers, tables and the table's own alias.
+    assert_eq!(cat_after(&l, src, "lt", "select "), Some(TokenCategory::Type));
+    assert_eq!(
+        cat_after(&l, src, "ttadempgetleave", "from "),
+        Some(TokenCategory::Type)
+    );
+    assert_eq!(cat_after(&l, src, "egl", "ttadempgetleave "), Some(TokenCategory::Variable));
+    assert_eq!(
+        cat_after(&l, src, "ttamleavetype", "join "),
+        Some(TokenCategory::Type)
+    );
+    assert_eq!(cat_after(&l, src, "lt", "ttamleavetype "), Some(TokenCategory::Variable));
+
+    // Columns and the select-list alias.
+    assert_eq!(cat_after(&l, src, "leavename_", "lt."), Some(TokenCategory::Variable));
+    assert_eq!(cat_after(&l, src, "leavetype", "as "), Some(TokenCategory::Variable));
+    assert_eq!(
+        cat_after(&l, src, "leave_code", "on lt."),
+        Some(TokenCategory::Variable)
+    );
+    assert_eq!(cat_after(&l, src, "egl", "and "), Some(TokenCategory::Type));
+    assert_eq!(cat_after(&l, src, "emp_id", "and egl."), Some(TokenCategory::Variable));
+
+    // A bind parameter is a column too, not bare text.
+    assert_eq!(cat_after(&l, src, "emp_id", "= :"), Some(TokenCategory::Variable));
+
+    // The injected language owns these; a host token here would fight it for the same text.
+    for kw in ["select", "as", "from", "inner", "join", "on", "where", "and", "order", "by"] {
+        let anchor = format!(" {kw} ");
+        let at = src.find(&anchor).unwrap_or_else(|| panic!("{kw}")) + 1;
+        assert!(
+            !l.tokens.iter().any(|t| t.start <= at && at < t.end),
+            "{kw} must stay with the injected language"
+        );
+    }
+    assert!(cat_after(&l, src, "supaya", "0 -- ").is_none(), "comment is not a host token");
+
+    // `#...#` inside the SQL is still CFScript.
+    let hash = src.find("#REQUEST").expect("interpolation");
+    assert!(
+        l.tokens
+            .iter()
+            .any(|t| t.start == hash && t.category == TokenCategory::StringSpecial)
+    );
+}
+
+#[test]
+fn sql_body_skips_keywords_but_colours_dot_adjacent_columns_and_numbers() {
+    // `date` and `count` are reserved: the injected language tags them as a type / keyword and
+    // colours them itself. Right after a dot the same words are plain columns, so the host must
+    // colour them — that is the difference between a white and a red `x.date`.
+    let src = r#"component {
+    q = queryExecute("select date, count from tt x where x.date = '2024-01-01' and x.count = 1");
+}
+"#;
+    let l = lex(src, false);
+    assert!(cat_after(&l, src, "date", "select ").is_none());
+    assert!(cat_after(&l, src, "count", "select ").is_none());
+    assert_eq!(cat_after(&l, src, "tt", "from "), Some(TokenCategory::Type));
+    assert_eq!(cat_after(&l, src, "x", "tt "), Some(TokenCategory::Variable));
+    assert_eq!(cat_after(&l, src, "x", "where "), Some(TokenCategory::Type));
+    assert_eq!(cat_after(&l, src, "date", "where x."), Some(TokenCategory::Variable));
+    assert_eq!(cat_after(&l, src, "count", "x."), Some(TokenCategory::Variable));
+    assert!(cat_after(&l, src, "1", "count = ").is_none(), "numbers stay with the injection");
+    assert!(cat_after(&l, src, "2024", "= '").is_none(), "string literal stays with the injection");
+}
+
+#[test]
+fn cfquery_body_gets_identifier_tokens_too() {
+    let src = r##"<cfquery name="qUsers" datasource="app">
+    select lt.leave_code, egl.emp_id
+    from ttadempgetleave egl
+    inner join ttamleavetype lt on lt.leave_code = egl.leave_code
+    where egl.emp_id = <cfqueryparam value="#url.id#" cfsqltype="cf_sql_varchar">
+</cfquery>
+"##;
+    let l = lex(src, false);
+    let hl = build_highlights(&l);
+    assert!(hl.windows(2).all(|w| w[0].range.end <= w[1].range.start));
+
+    assert_eq!(cat_after(&l, src, "lt", "select "), Some(TokenCategory::Type));
+    assert_eq!(cat_after(&l, src, "leave_code", "select lt."), Some(TokenCategory::Variable));
+    assert_eq!(cat_after(&l, src, "ttadempgetleave", "from "), Some(TokenCategory::Type));
+    assert_eq!(cat_after(&l, src, "egl", "ttadempgetleave "), Some(TokenCategory::Variable));
+    assert_eq!(
+        cat_after(&l, src, "lt", "ttamleavetype "),
+        Some(TokenCategory::Variable)
+    );
+    assert_eq!(
+        cat_after(&l, src, "leave_code", "on lt."),
+        Some(TokenCategory::Variable)
+    );
+    assert!(cat_after(&l, src, "select", "<cfquery").is_none());
+    assert!(cat_after(&l, src, "inner", "from ttadempgetleave egl\n    ").is_none());
+
+    // The inline <cfqueryparam> tag keeps its own tokens and is not swallowed as SQL text.
+    let tag = src.find("<cfqueryparam").expect("tag");
+    assert!(
+        !l.tokens
+            .iter()
+            .any(|t| t.start <= tag && tag < t.end && t.category == TokenCategory::Variable)
+    );
+}
+
 #[test]
 fn parses_script_cfc_accessors_docblock_and_outline() {
     let src = r#"/**

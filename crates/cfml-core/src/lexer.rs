@@ -222,6 +222,8 @@ fn lex_template(text: &str, res: &mut LexResult) {
     let bytes = text.as_bytes();
     let mut i = 0usize;
     let mut active_embedded: Option<(EmbeddedLang, &'static str, usize)> = None;
+    // How far the SQL body of an active `<cfquery>` has already been lexed for identifiers.
+    let mut embedded_lexed = 0usize;
 
     while i < bytes.len() {
         if let Some((lang, close_tag, body_start)) = active_embedded {
@@ -244,6 +246,9 @@ fn lex_template(text: &str, res: &mut LexResult) {
             if bytes[i] == b'<'
                 && let Some(tag_end) = try_match_closing_tag(text, i, close_tag)
             {
+                if lang == EmbeddedLang::Sql && i > embedded_lexed {
+                    lex_sql_body(text, embedded_lexed, i, res);
+                }
                 if i > body_start {
                     res.embedded_regions.push(EmbeddedRegion {
                         start: body_start,
@@ -260,13 +265,22 @@ fn lex_template(text: &str, res: &mut LexResult) {
                     && bytes[i] == b'<'
                     && text.get(i + 1..i + 3).is_some_and(|p| p.eq_ignore_ascii_case("cf"))
                 {
+                    if i > embedded_lexed {
+                        lex_sql_body(text, embedded_lexed, i, res);
+                    }
                     // Parse inline CFML tag inside cfquery.
                     i = parse_tag(text, i, res);
+                    embedded_lexed = i;
                     continue;
                 }
                 if bytes[i] == b'#' {
+                    if lang == EmbeddedLang::Sql && i > embedded_lexed {
+                        lex_sql_body(text, embedded_lexed, i, res);
+                        embedded_lexed = i;
+                    }
                     if bytes.get(i + 1) == Some(&b'#') {
                         i += 2;
+                        embedded_lexed = i;
                         continue;
                     }
                     if let Some(close_hash) = find_closing_hash(text, i + 1) {
@@ -282,6 +296,7 @@ fn lex_template(text: &str, res: &mut LexResult) {
                             category: TokenCategory::StringSpecial,
                         });
                         i = close_hash + 1;
+                        embedded_lexed = i;
                         continue;
                     }
                 }
@@ -345,6 +360,7 @@ fn lex_template(text: &str, res: &mut LexResult) {
                     }
                 } else if lower == "cfquery" {
                     active_embedded = Some((EmbeddedLang::Sql, "cfquery", next_i));
+                    embedded_lexed = next_i;
                 } else if lower == "script" {
                     active_embedded = Some((EmbeddedLang::JavaScript, "script", next_i));
                 } else if lower == "style" {
@@ -765,9 +781,267 @@ fn emit_string_tokens(text: &str, start: usize, end: usize, res: &mut LexResult)
     }
 }
 
+/// Reserved words of CodeMirror's `StandardSQL` dialect — its keywords, types and
+/// literals. The injected language colours those itself, so the host must leave them
+/// alone: a host token over one of them would fight the injected highlight for the
+/// same text. Sorted, for [`is_sql_reserved`].
+const SQL_RESERVED: &[&str] = &[
+    "absolute", "action", "add", "after", "all", "allocate", "alter", "and", "any", "are", "array",
+    "as", "asc", "assertion", "at", "authorization", "before", "begin", "between", "binary", "bit",
+    "boolean", "both", "breadth", "by", "call", "cascade", "cascaded", "case", "cast", "catalog",
+    "char", "character", "check", "clob", "close", "collate", "collation", "column", "commit",
+    "condition", "connect", "connection", "constraint", "constraints", "constructor", "continue",
+    "corresponding", "count", "create", "cross", "cube", "current", "current_date",
+    "current_default_transform_group", "current_path", "current_role", "current_time",
+    "current_timestamp", "current_transform_group_for_type", "current_user", "cursor", "cycle",
+    "data", "date", "day", "deallocate", "decimal", "declare", "default", "deferrable", "deferred",
+    "delete", "depth", "deref", "desc", "describe", "descriptor", "deterministic", "diagnostics",
+    "disconnect", "distinct", "do", "domain", "double", "drop", "dynamic", "each", "else",
+    "elseif", "end", "end-exec", "equals", "escape", "except", "exception", "exec", "execute",
+    "exists", "exit", "external", "false", "fetch", "first", "float", "for", "foreign", "found",
+    "free", "from", "full", "function", "general", "get", "global", "go", "goto", "grant", "group",
+    "grouping", "handle", "having", "hold", "hour", "identity", "if", "immediate", "in",
+    "indicator", "initially", "inner", "inout", "input", "insert", "int", "integer", "intersect",
+    "interval", "into", "is", "isolation", "join", "key", "language", "large", "last", "lateral",
+    "leading", "leave", "left", "level", "like", "limit", "local", "localtime", "localtimestamp",
+    "locator", "loop", "map", "match", "method", "minute", "modifies", "module", "month", "names",
+    "national", "natural", "nchar", "nclob", "nesting", "new", "next", "no", "none", "not", "null",
+    "numeric", "object", "of", "old", "on", "only", "open", "option", "or", "order", "ordinality",
+    "out", "outer", "output", "overlaps", "pad", "parameter", "partial", "path", "precision",
+    "prepare", "preserve", "primary", "prior", "privileges", "procedure", "public", "read",
+    "reads", "real", "recursive", "redo", "ref", "references", "referencing", "relative",
+    "release", "repeat", "resignal", "restrict", "result", "return", "returns", "revoke", "right",
+    "role", "rollback", "rollup", "routine", "row", "rows", "savepoint", "schema", "scroll",
+    "search", "second", "section", "select", "session", "session_user", "set", "sets", "signal",
+    "similar", "size", "smallint", "some", "space", "specific", "specifictype", "sql",
+    "sqlexception", "sqlstate", "sqlwarning", "start", "state", "static", "system_user", "table",
+    "temporary", "then", "time", "timestamp", "timezone_hour", "timezone_minute", "to", "trailing",
+    "transaction", "translation", "treat", "trigger", "true", "under", "undo", "union", "unique",
+    "unknown", "unnest", "until", "update", "usage", "user", "using", "value", "values", "varchar",
+    "varying", "view", "when", "whenever", "where", "while", "with", "without", "work", "write",
+    "year", "zone",
+];
+
+/// A word that opens a table expression (`FROM t`, `JOIN t`, `INSERT INTO t`, …): it and the
+/// alias right after it name tables, not columns.
+const SQL_TABLE_OPEN: &[&str] =
+    &["delete", "from", "index", "insert", "into", "join", "table", "update", "view"];
+
+/// A word that closes a table expression; the identifiers after it are columns again.
+const SQL_TABLE_CLOSE: &[&str] = &[
+    "and", "as", "by", "case", "cross", "end", "except", "first", "full", "group", "having",
+    "inner", "intersect", "left", "limit", "natural", "offset", "on", "or", "order", "outer",
+    "over", "partition", "qualify", "returning", "right", "rows", "select", "set", "then", "union",
+    "using", "values", "when", "where", "window",
+];
+
+fn is_sql_reserved(word: &str) -> bool {
+    if word.bytes().all(|b| b.is_ascii_lowercase() || b == b'-' || b == b'_') {
+        SQL_RESERVED.binary_search(&word).is_ok()
+    } else {
+        let lower = word.to_ascii_lowercase();
+        SQL_RESERVED.binary_search(&lower.as_str()).is_ok()
+    }
+}
+
+fn is_sql_word_start(b: u8) -> bool {
+    b == b'_' || b.is_ascii_alphabetic() || b >= 0x80
+}
+
+fn skip_sql_word(text: &str, start: usize, end: usize) -> usize {
+    let bytes = text.as_bytes();
+    let mut i = start;
+    while i < end && (is_sql_word_start(bytes[i]) || bytes[i].is_ascii_digit()) {
+        i += 1;
+    }
+    i
+}
+
+fn skip_sql_number(text: &str, start: usize, end: usize) -> usize {
+    let bytes = text.as_bytes();
+    let mut i = start;
+    while i < end {
+        let b = bytes[i];
+        let digit = b.is_ascii_digit() || b == b'_' || b.is_ascii_alphabetic();
+        // A fractional part only continues when a digit follows the dot, so `a.b` stays dotted.
+        let fraction = b == b'.' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit);
+        if digit || fraction {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+/// Past a `'…'`, `"…"` or `` `…` `` run, honouring doubled quotes as an escape
+/// (the dialect's rule) and stopping at the end of the range when unterminated.
+fn skip_sql_quoted(text: &str, start: usize, end: usize) -> usize {
+    let bytes = text.as_bytes();
+    let quote = bytes[start];
+    let mut i = start + 1;
+    while i < end {
+        if bytes[i] == quote {
+            if bytes.get(i + 1) == Some(&quote) {
+                i += 2;
+                continue;
+            }
+            return i + 1;
+        }
+        i += 1;
+    }
+    end
+}
+
+/// Host tokens for the identifiers of an SQL body, so tables, aliases and columns pick up the
+/// colour scheme's `type` / `variable` colours. The injected language tags every identifier as a
+/// plain name, which the schemes leave uncoloured — that is why a query used to render as plain
+/// white text. Keywords, numbers, strings, comments and operators stay with the injection: they
+/// are already coloured there, and [`SQL_RESERVED`] keeps the host off them, so the two never
+/// mark the same text twice.
+///
+/// `#...#` interpolations are skipped over and lexed as CFScript instead.
+fn lex_sql_body(text: &str, start: usize, end: usize, res: &mut LexResult) {
+    let bytes = text.as_bytes();
+    let mut i = start;
+    // The identifier right after `FROM` / `JOIN` / `INTO` … names a table; the bare identifiers
+    // after it are aliases again, so the state is consumed by a single word.
+    let mut table_pending = false;
+    // The previous word ended with `.`, so this one is a column of the qualifier in front of it.
+    let mut after_dot = false;
+
+    while i < end {
+        let b = bytes[i];
+        if b == b'#' {
+            if bytes.get(i + 1) == Some(&b'#') {
+                i += 2;
+                continue;
+            }
+            if let Some(rel) = text[i + 1..end].find('#') {
+                let close = i + 1 + rel;
+                res.tokens.push(LexToken {
+                    start: i,
+                    end: i + 1,
+                    category: TokenCategory::StringSpecial,
+                });
+                lex_script_slice(text, i + 1, close, res);
+                res.tokens.push(LexToken {
+                    start: close,
+                    end: close + 1,
+                    category: TokenCategory::StringSpecial,
+                });
+                i = close + 1;
+                after_dot = false;
+                continue;
+            }
+            i += 1;
+            after_dot = false;
+            continue;
+        }
+        if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
+            i = text[i..end].find('\n').map_or(end, |n| i + n);
+            after_dot = false;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i = text[i + 2..end].find("*/").map_or(end, |n| i + 2 + n + 2);
+            after_dot = false;
+            continue;
+        }
+        if b == b'\'' || b == b'"' || b == b'`' {
+            i = skip_sql_quoted(text, i, end);
+            after_dot = false;
+            continue;
+        }
+        if b == b'(' || b == b')' {
+            table_pending = false;
+            after_dot = false;
+            i += 1;
+            continue;
+        }
+        if b == b'?' || b == b':' || b == b'@' || b == b'$' {
+            // A bind parameter. `?name` is a single `SpecialVar` node the injected language
+            // leaves uncoloured; `:name` / `@name` tokenize as punctuation plus a plain word,
+            // which may still be a keyword — in that case the injection owns it.
+            let is_bind = b == b'?';
+            let word_start = i + 1;
+            if word_start < end && is_sql_word_start(bytes[word_start]) {
+                let word_end = skip_sql_word(text, word_start, end);
+                if is_bind || !is_sql_reserved(&text[word_start..word_end]) {
+                    res.tokens.push(LexToken {
+                        start: word_start,
+                        end: word_end,
+                        category: TokenCategory::Variable,
+                    });
+                }
+                i = word_end;
+            } else {
+                i += 1;
+            }
+            after_dot = false;
+            continue;
+        }
+        if b.is_ascii_digit() {
+            i = skip_sql_number(text, i, end);
+            after_dot = false;
+            continue;
+        }
+        if b == b'.' {
+            after_dot = true;
+            i += 1;
+            continue;
+        }
+        if is_sql_word_start(b) {
+            let word_start = i;
+            let word_end = skip_sql_word(text, i, end);
+            let word = &text[word_start..word_end];
+            let before_dot = bytes.get(word_end) == Some(&b'.');
+            let was_dot = after_dot;
+            after_dot = before_dot;
+            i = word_end;
+
+            let opens_table = SQL_TABLE_OPEN.iter().any(|w| w.eq_ignore_ascii_case(word));
+            if opens_table {
+                table_pending = true;
+            } else if SQL_TABLE_CLOSE.iter().any(|w| w.eq_ignore_ascii_case(word)) {
+                table_pending = false;
+            }
+            // Adjacent to a dot the injected language always emits a plain identifier, never a
+            // keyword, so the host may colour those words too — `x.date` is a column, not a type.
+            if !was_dot && !before_dot && is_sql_reserved(word) {
+                continue;
+            }
+            let takes_table_slot = table_pending && !opens_table;
+            let category = if before_dot {
+                // schema, table or alias in front of a column
+                TokenCategory::Type
+            } else if takes_table_slot {
+                // the table itself, right after FROM / JOIN / …
+                TokenCategory::Type
+            } else if bytes.get(word_end) == Some(&b'(') {
+                TokenCategory::FunctionCall
+            } else {
+                // columns and aliases
+                TokenCategory::Variable
+            };
+            if takes_table_slot {
+                table_pending = false;
+            }
+            res.tokens.push(LexToken {
+                start: word_start,
+                end: word_end,
+                category,
+            });
+            continue;
+        }
+        after_dot = false;
+        i += text[i..].chars().next().map_or(1, char::len_utf8);
+    }
+}
+
 /// The string argument of `queryExecute(...)`: its body becomes an embedded `sql` region,
-/// exactly like the body of `<cfquery>`, so the injected language colours it while the
-/// host leaves the text itself untokenised. `#...#` interpolations inside stay CFScript.
+/// exactly like the body of `<cfquery>`, so the injected language colours it while the host
+/// adds tokens only for the identifiers it would leave white.
 fn emit_sql_string(text: &str, start: usize, end: usize, res: &mut LexResult) {
     res.string_ranges.push(ByteRange { start, end });
     let bytes = text.as_bytes();
@@ -797,32 +1071,7 @@ fn emit_sql_string(text: &str, start: usize, end: usize, res: &mut LexResult) {
         });
     }
 
-    let mut i = content_start;
-    while i < content_end {
-        if bytes[i] == b'#' {
-            if bytes.get(i + 1) == Some(&b'#') {
-                i += 2;
-                continue;
-            }
-            if let Some(rel_close) = text[i + 1..content_end].find('#') {
-                let close = i + 1 + rel_close;
-                res.tokens.push(LexToken {
-                    start: i,
-                    end: i + 1,
-                    category: TokenCategory::StringSpecial,
-                });
-                lex_script_slice(text, i + 1, close, res);
-                res.tokens.push(LexToken {
-                    start: close,
-                    end: close + 1,
-                    category: TokenCategory::StringSpecial,
-                });
-                i = close + 1;
-                continue;
-            }
-        }
-        i += text[i..].chars().next().map_or(1, char::len_utf8);
-    }
+    lex_sql_body(text, content_start, content_end, res);
 }
 
 pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res: &mut LexResult) {
