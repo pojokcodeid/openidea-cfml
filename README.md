@@ -187,6 +187,26 @@ java -version                   # a real JDK (Temurin, OpenJDK, …)
 The JDK matters only for the fast route: on macOS `/usr/bin/java` is a stub that prints *Unable to locate a
 Java Runtime* unless a JDK is installed where it looks, and CFLint then runs through `box cflint` instead.
 
+#### Configure it (five steps)
+
+1. **Grant `process:java` and pick a real JDK** — Settings → Plugins → CFML → Permissions → tick
+   `process:java`, then **Choose executable…** on that row and select your JDK's `java`, for example
+   `/Users/you/Office/dataon_code/jdk-21/Contents/Home/bin/java`. Do **not** pick `/usr/bin/java`: that is
+   the macOS stub, and CFLint cannot run through it.
+2. **Grant `fs.read:~/.CommandBox`** on the same page, so the plugin can find the JAR CommandBox installed
+   (`~/.CommandBox/cfml/modules/commandbox-cflint/lib/CFLint-1.5.0-all/CFLint-1.5.0-all.jar`).
+3. **Keep `process:box` granted and its executable chosen** — it is the fallback route and is shared with
+   the formatter ([§2](#2-grant-permissions)).
+4. **Open a `.cfm` or `.cfc` file and save** (⌘S). Squiggles and Problems view entries appear a couple of
+   seconds later through the JAR, or about 10 s later through `box cflint`.
+5. **Check the wiring** with *CFML: Run CFLint on Current File* — **Tools** menu, editor right-click →
+   **CFML** submenu, or Find Action (⌘⇧A). The notification names the route used:
+   `… (CFLint JAR)` for the fast path, `… (box cflint)` when it had to degrade.
+
+Steps 1–2 are optional: without them linting still works through `box cflint`, and one notification per
+session explains the slower route and exactly which permission to grant. Skip them entirely if ~10 s per
+file is acceptable.
+
 #### Permissions (Settings → Plugins → CFML → Permissions)
 
 | Permission | Needed for | Without it |
@@ -204,10 +224,6 @@ once per session.
 | --- | --- | --- |
 | **Lint CFML with CFLint** (`cflintEnabled`) | on | Master switch; turning it off clears the published problems. |
 | **CFLint JAR path** (`cflintJar`) | empty | Explicit path to `CFLint-…-all.jar`. Empty means "use the JAR under `~/.CommandBox`". |
-
-**Run it by hand** with *CFML: Run CFLint on Current File* (Find Action ⌘⇧A, the Tools menu, or the editor's
-right-click menu): it lints the open file and reports the count in a notification — the quickest way to check
-the wiring.
 
 #### What actually happens
 
@@ -247,6 +263,7 @@ folder scans, so the plugin applies the `excludes` list to single-file runs.
 | Notification: *“CFLint could not run: …”* | Neither route could start: the JAR is missing and `box` is unavailable or ungranted. | `box install commandbox-cflint`, then grant `process:box` and pick the executable ([§2](#2-grant-permissions)). |
 | A problem you expect is not shown | It is suppressed — a `CFLINT-DISABLE` comment, an `@cflint-ignore` DocBlock, an `excludes` entry in `.cflintrc`, or the issue is only a `WARNING`. | Remove the suppression, or run *CFML: Run CFLint on Current File* to see the count ([§6](#6-linting-with-cflint)). |
 | Nothing is ever linted in a `.cfml` / `.cfs` file | CFLint 1.5.0 reads `.cfm` and `.cfc` only. | Lint the same content in its `.cfm`/`.cfc` form ([§6](#6-linting-with-cflint)). |
+| *CFML: Run CFLint on Current File* is greyed out | No `.cfm`/`.cfc` tab is focused, or the installed manifest is an older copy whose `when` gate never matches. | Focus a CFML editor tab; if it stays grey, replace the plugin files and delete `.package-hash` ([§1](#1-install-the-plugin)), then restart. |
 | Colour of SQL identifiers is wrong | Another theme overrides the `--syn-*` variables. | Pick the theme under Settings → Appearance & Behavior → Appearance; the plugin reads its colours only. |
 
 ---

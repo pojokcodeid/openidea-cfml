@@ -29,3 +29,17 @@ CFML & CFScript IDE support converted from [`cfmleditor/cfmleditor`](https://git
 | General & Engine | `engineName`, `webroot`, `indexComponents`, `enableDiagnostics` |
 | Editor & Completion | `suggestGlobalFunctions`, `suggestGlobalTags`, `tagAttributeQuoteType`, `tagIncludeAttributes`, `globalFunctionsFirstLetterUpper`, `parameterNameInlayHints`, `componentPathInlayHint`, `showImplicitFunctions`, `semanticHighlighting`, `cfformatEnabled`, `cfformatConfig` |
 | Linting (CFLint) | `cflintEnabled`, `cflintJar` |
+
+## Configuring CFLint (quick guide)
+
+1. `box install commandbox-cflint` and install a real JDK (not the macOS `/usr/bin/java` stub).
+2. **Settings → Plugins → CFML → Permissions**: tick **`process:java`** and **Choose executable…** your JDK's
+   `java`; tick **`fs.read:~/.CommandBox`** (finds the JAR); keep **`process:box`** granted as the fallback.
+3. Save a `.cfm`/`.cfc` file — `ERROR` issues become problems after a second (JAR) or ~10 s (`box cflint`).
+4. Verify with **Tools → CFML: Run CFLint on Current File** (or editor right-click → CFML); the notification
+   names the route used.
+
+Steps 1–2 are optional: without them linting runs through `box cflint` and a notification explains the
+slower route once per session. Suppress issues with `// CFLINT-DISABLE [RULE]` on the line above, an
+`@cflint-ignore RULE` DocBlock on the function, or `excludes` in the nearest `.cflintrc`.
+
