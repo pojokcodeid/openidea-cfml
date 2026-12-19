@@ -1039,6 +1039,113 @@ fn lex_sql_body(text: &str, start: usize, end: usize, res: &mut LexResult) {
     }
 }
 
+/// Whether `word` occurs in `s` as a whole word, so `FROM` matches `FROM users` / `from users`
+/// but not `FROMAGE`. SQL is written in every case, so the match ignores it.
+fn has_word(s: &str, word: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    let needle = word.to_ascii_lowercase();
+    lower.match_indices(&needle).any(|(at, _)| {
+        let before = s[..at].chars().next_back();
+        let after = s[at + word.len()..].chars().next();
+        before.is_none_or(|c| !is_ident_char(c as u8)) && after.is_none_or(|c| !is_ident_char(c as u8))
+    })
+}
+
+/// Object kinds `CREATE` / `ALTER` / `DROP` may be followed by. A word from this list is what
+/// separates `CREATE TABLE users` from `"Create a new user record"`.
+const DDL_OBJECTS: &[&str] = &[
+    "TABLE",
+    "VIEW",
+    "INDEX",
+    "PROCEDURE",
+    "FUNCTION",
+    "DATABASE",
+    "SCHEMA",
+    "TRIGGER",
+    "EXTENSION",
+    "CONSTRAINT",
+    "SEQUENCE",
+    "COLUMN",
+    "UNIQUE",
+    "PRIMARY",
+    "FOREIGN",
+    "KEY",
+];
+
+/// Whether a string literal is an SQL statement rather than prose.
+///
+/// The test is a statement keyword **first** — a string that merely mentions databases
+/// (`"Create a new user record"`) never passes — plus the clause that makes the statement
+/// real (`SELECT`…`FROM`, `UPDATE`…`SET`, a DDL object after `CREATE`/`ALTER`/`DROP`).
+/// This is what colours a query parked in a variable, `LOCAL.txtQuery = "…"`, which is
+/// never an argument of `queryExecute(...)` and never inside `<cfquery>`.
+pub(crate) fn looks_like_sql(content: &str) -> bool {
+    // The quotes are part of `content`; drop them along with the whitespace before them so the
+    // first word is the statement keyword, not `"` or the newline right behind it.
+    let trimmed =
+        content.trim_start_matches(|c: char| c.is_whitespace() || c == '"' || c == '\'');
+    let mut words = trimmed.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    // A leading `#...#` or a stray punctuation mark does not make the statement start later.
+    let first = first.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+    let rest = &trimmed[first.len()..];
+    // A keyword alone is not a query: `"Delete from cart"` and `"Please select a file from
+    // disk"` are sentences. The clause, the bind parameter or the terminator is what a real
+    // statement has and prose does not.
+    let shaped = has_sql_shape(trimmed);
+    match first.to_ascii_uppercase().as_str() {
+        "SELECT" => shaped && has_word(rest, "FROM"),
+        "INSERT" => shaped && has_word(rest, "INTO"),
+        "MERGE" => shaped && has_word(rest, "INTO"),
+        "UPDATE" => shaped && has_word(rest, "SET"),
+        "DELETE" => shaped && has_word(rest, "FROM"),
+        // Narrow enough on their own: `TRUNCATE TABLE` and `CREATE TABLE` are never a sentence.
+        "TRUNCATE" => words.next().is_some_and(|w| w.eq_ignore_ascii_case("TABLE")),
+        // `CREATE OR REPLACE VIEW` and friends: skip the qualifiers before the object.
+        "CREATE" | "ALTER" | "DROP" => words
+            .by_ref()
+            .take(3)
+            .find(|w| !w.eq_ignore_ascii_case("OR") && !w.eq_ignore_ascii_case("REPLACE"))
+            .is_some_and(|w| DDL_OBJECTS.iter().any(|o| o.eq_ignore_ascii_case(w))),
+        // A common-table-expression `WITH`; prose that opens with "With" has no SELECT in it.
+        "WITH" => shaped && has_word(rest, "SELECT") && has_word(rest, "FROM"),
+        _ => false,
+    }
+}
+
+/// Clauses a real statement carries and a sentence mentioning one does not: a
+/// `WHERE`/`ORDER BY`/`VALUES` …, a `:bind` parameter, or a trailing `;`. Case is irrelevant —
+/// `has_word` ignores it — and so is the exact mix: any one of them is enough. A line break is
+/// deliberately *not* one: `"Insert into the list below:\n1. first"` is a message, not a query.
+fn has_sql_shape(s: &str) -> bool {
+    const CLAUSES: &[&str] = &[
+        "WHERE",
+        "ORDER",
+        "GROUP",
+        "HAVING",
+        "LIMIT",
+        "OFFSET",
+        "VALUES",
+        "SET",
+        "RETURNING",
+        "UNION",
+        "INTERSECT",
+        "EXCEPT",
+        "JOIN",
+    ];
+    s.trim_end().ends_with(';')
+        || CLAUSES.iter().any(|c| has_word(s, c))
+        // `:shiftgroupcode`, never `12:30` or `http:` — the colon must face a letter.
+        || s.match_indices(':').any(|(at, _)| {
+            s[at + 1..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic())
+        })
+}
+
 /// The string argument of `queryExecute(...)`: its body becomes an embedded `sql` region,
 /// exactly like the body of `<cfquery>`, so the injected language colours it while the host
 /// adds tokens only for the identifiers it would leave white.
@@ -1140,7 +1247,7 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
             i = close;
         } else if b == b'"' || b == b'\'' {
             let s_end = scan_cfml_string_end_bounded(text, i, end_offset);
-            if sql_arg && sql_depth > 0 {
+            if (sql_arg && sql_depth > 0) || looks_like_sql(&text[i..s_end]) {
                 emit_sql_string(text, i, s_end, res);
             } else {
                 emit_string_tokens(text, i, s_end, res);
@@ -1318,7 +1425,19 @@ fn scan_cfml_string_end_bounded(text: &str, open: usize, limit: usize) -> usize 
     let quote = bytes[open];
     let mut i = open + 1;
     while i < limit {
-        if bytes[i] == quote {
+        let b = bytes[i];
+        // `#...#` is CFScript, so a quote inside it is not the string's terminator:
+        // `q = "#u.name#" & " and more"` holds two strings, and a query whose interpolation
+        // carries quotes (`#cond eq "Y" ? "and a = 1" : ""#`) runs to its real closing quote.
+        if b == b'#' && bytes.get(i + 1) != Some(&b'#') {
+            match find_hash_interpolation(text, i, limit) {
+                Some(close) => i = close,
+                // A `#` that does not open an expression is ordinary text of the string.
+                None => i += 1,
+            }
+            continue;
+        }
+        if b == quote {
             if i + 1 < limit && bytes[i + 1] == quote {
                 i += 2;
                 continue;
@@ -1328,6 +1447,65 @@ fn scan_cfml_string_end_bounded(text: &str, open: usize, limit: usize) -> usize 
         i += text[i..].chars().next().map_or(1, char::len_utf8);
     }
     limit
+}
+
+/// The index just past the `#` closing the interpolation that opens at `hash`, or `None` when
+/// that `#` is ordinary text. Guards the cases where a plain `find('#')` would run past the
+/// string's own closing quote and swallow the code behind it — `"#"` / `"#5"; a = 1; "#"` —
+/// while still stepping over a real expression that holds quotes of its own.
+fn find_hash_interpolation(text: &str, hash: usize, limit: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = hash + 1;
+    // An expression never starts with a quote (or another `#`, or a line break): those are the
+    // string's own characters sitting right behind a literal `#`.
+    match bytes.get(i)? {
+        b'"' | b'\'' | b'#' | b'\n' | b'\r' => return None,
+        _ => {}
+    }
+    // Inside the expression a quote opens a nested string, whose `#` and line break are not
+    // ours; depth keeps a `;` of a call or a block from ending the search early.
+    let mut active: Option<u8> = None;
+    let mut depth = 0usize;
+    while i < limit {
+        let b = bytes[i];
+        // No statement ever sits inside `#...#`: a top-level `;` — quoted or not — means we are
+        // reading the code behind the string (`"#5"; a = 1; b = "#"`), not an expression. A
+        // `;` inside a call or a block is part of the expression and stays.
+        if depth == 0 && b == b';' {
+            return None;
+        }
+        if let Some(q) = active {
+            if b == q {
+                if bytes.get(i + 1) == Some(&q) {
+                    i += 2; // doubled quote escape: "" or ''
+                    continue;
+                }
+                active = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => {
+                active = Some(b);
+                i += 1;
+            }
+            b'#' => return Some(i + 1),
+            b'(' | b'{' | b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' | b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            // An expression is written on one line; a line break outside a nested string means
+            // the same as a `;` — we have left the interpolation behind.
+            b'\n' | b'\r' if depth == 0 => return None,
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 fn scan_number(bytes: &[u8], mut i: usize, limit: usize) -> usize {

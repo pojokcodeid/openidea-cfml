@@ -277,6 +277,204 @@ fn cfquery_body_gets_identifier_tokens_too() {
     );
 }
 
+/// A query parked in a string variable (`LOCAL.txtQuery = "…"`) instead of being written
+/// straight into `queryExecute(...)` or `<cfquery>`: the string is SQL all the same, so it
+/// must become an `sql` region and its identifiers must be coloured by the host.
+#[test]
+fn sql_held_in_a_string_variable_is_injected_and_coloured() {
+    let src = r#"component {
+    public any function getShift() {
+        LOCAL.txtQuery = "
+            SELECT cntrd, TTAMSHIFTDAILY.daytype
+            FROM TTAMSHIFTDAILY
+            INNER JOIN TTARSHIFTGROUPDAILY ON TTAMSHIFTDAILY.shiftdailycode = TTARSHIFTGROUPDAILY.shiftdailycode
+            WHERE TTARSHIFTGROUPDAILY.shiftgroupcode = :shiftgroupcode
+            ORDER BY default_shift DESC, order_no ASC;
+        ";
+        LOCAL.q = queryExecute(LOCAL.txtQuery, { shiftgroupcode: {value: 1} });
+    }
+}
+"#;
+    let l = lex(src, false);
+    let inj = build_injections(&l);
+    let sql: Vec<_> = inj.iter().filter(|i| i.language == "sql").collect();
+    assert_eq!(sql.len(), 1, "the string variable must be one sql region: {inj:?}");
+    let body = &src[sql[0].start..sql[0].end];
+    assert!(body.starts_with('\n'), "region starts inside the quotes: {body:?}");
+    assert!(!body.ends_with('"'), "region must stop at the closing quote: {body:?}");
+    assert!(body.contains("ORDER BY default_shift DESC, order_no ASC;"), "body: {body}");
+
+    // Tables, columns and bind parameters pick up the scheme's colours; keywords stay with
+    // the injected language.
+    assert_eq!(cat_after(&l, src, "cntrd", "SELECT "), Some(TokenCategory::Variable));
+    assert_eq!(
+        cat_after(&l, src, "TTAMSHIFTDAILY", "FROM "),
+        Some(TokenCategory::Type)
+    );
+    assert_eq!(
+        cat_after(&l, src, "shiftgroupcode", ":"),
+        Some(TokenCategory::Variable)
+    );
+    assert!(cat_after(&l, src, "SELECT", "txtQuery = \"").is_none());
+    assert!(cat_after(&l, src, "INNER", "daytype\n").is_none());
+    assert_eq!(
+        cat_after(&l, src, "default_shift", "ORDER BY "),
+        Some(TokenCategory::Variable)
+    );
+    assert_eq!(cat_after(&l, src, "order_no", ", "), Some(TokenCategory::Variable));
+
+    // The call itself stays CFScript — it colours as a builtin rather than being swallowed
+    // by the region above it.
+    assert!(cat_after(&l, src, "queryExecute", "LOCAL.q = ").is_some());
+}
+
+/// The interpolation inside a query held in a variable carries quotes —
+/// `#cond eq "Y" ? "and a = 1" : ""#`. Those quotes belong to the CFScript expression, so the
+/// string must run to its real closing quote instead of stopping at the first one.
+#[test]
+fn sql_string_variable_keeps_quotes_inside_hash_interpolation() {
+    let src = r##"component {
+    LOCAL.txtQuery = "
+        SELECT cntrd
+        FROM TTAMSHIFTDAILY
+        WHERE shiftgroupcode = :shiftgroupcode
+        #defaultshift eq "Y" ? "and default_shift = 'Y''" : ""#
+        ORDER BY default_shift DESC;
+    ";
+    LOCAL.q = queryExecute(LOCAL.txtQuery, { shiftgroupcode: {value: 1} });
+}
+"##;
+    let l = lex(src, false);
+    let inj = build_injections(&l);
+    let sql: Vec<_> = inj.iter().filter(|i| i.language == "sql").collect();
+    assert_eq!(sql.len(), 1, "one region for the whole string: {inj:?}");
+    let body = &src[sql[0].start..sql[0].end];
+    assert!(
+        body.contains("#defaultshift eq \"Y\" ? \"and default_shift = 'Y''\" : \"\"#"),
+        "the interpolation stays inside the region: {body}"
+    );
+    assert!(body.contains("ORDER BY default_shift DESC;"), "body: {body}");
+
+    // The `#` markers are tokens and the expression between them is CFScript, not SQL text.
+    let open = src.find("#defaultshift").expect("opening #");
+    assert!(
+        l.tokens
+            .iter()
+            .any(|t| t.start == open && t.category == TokenCategory::StringSpecial)
+    );
+    // `eq` is the tell: CFScript lexes it as an operator, SQL would treat an unknown word as an
+    // identifier, and the quotes around `Y` would end the region instead of staying a string.
+    let eq = src.find(" eq ").expect("interpolation body") + 1;
+    assert!(
+        l.tokens
+            .iter()
+            .any(|t| t.start == eq && t.category == TokenCategory::Operator),
+        "the interpolation must be lexed as CFScript, not as SQL text"
+    );
+}
+
+/// A plain string that merely mentions databases is not a query.
+#[test]
+fn a_plain_string_is_never_injected_as_sql() {
+    let src = r#"component {
+    a = "Create a new user record";
+    b = "Please select a file from disk";
+    c = "Delete this row";
+    d = "Delete from cart";
+    e = "Insert into the list below:
+    1. first
+    2. second";
+}
+"#;
+    let l = lex(src, false);
+    let inj = build_injections(&l);
+    assert!(
+        inj.is_empty(),
+        "no string here is a query, got {inj:?}: {src}"
+    );
+    assert!(
+        l.embedded_regions.is_empty(),
+        "no string here is an SQL region: {:?}",
+        l.embedded_regions
+    );
+    // Every one of them is still an ordinary string spanning its own quotes.
+    for needle in ["Create a new", "Delete from cart", "Insert into the list"] {
+        let at = src.find(needle).expect(needle);
+        let start = src[..at].rfind('"').expect("opening quote");
+        let end = at + needle.len() + src[at + needle.len()..].find('"').expect("closing quote");
+        assert!(
+            l.string_ranges
+                .iter()
+                .any(|r| r.start == start && r.end == end + 1),
+            "{needle} must stay an ordinary string, ranges: {:?}",
+            l.string_ranges
+        );
+    }
+}
+
+/// SQL written in lower case, and a query parked in a variable on a single line with a bind
+/// parameter, are queries all the same — the keyword case must not decide.
+#[test]
+fn sql_in_a_string_variable_is_detected_regardless_of_case() {
+    let src = r#"component {
+    q = "select id, name from users where active = 1";
+    r = "select cntrd from TTAMSHIFTDAILY where shiftgroupcode = :shiftgroupcode";
+}
+"#;
+    let l = lex(src, false);
+    let inj = build_injections(&l);
+    let sql: Vec<_> = inj.iter().filter(|i| i.language == "sql").collect();
+    assert_eq!(sql.len(), 2, "both strings are queries: {inj:?}");
+    assert_eq!(cat_after(&l, src, "id", "select "), Some(TokenCategory::Variable));
+    assert_eq!(
+        cat_after(&l, src, "users", "from "),
+        Some(TokenCategory::Type)
+    );
+}
+
+/// A `#` that opens no expression is ordinary text, so the string ends at its real quote
+/// instead of running on and swallowing the statements behind it.
+#[test]
+fn a_literal_hash_does_not_swallow_the_code_after_the_string() {
+    let src = r##"component {
+    a = "#";
+    b = 1;
+    c = "#not an expression";
+    d = "price #5 and #10";
+    e = "#5";
+    f = 2;
+    g = "#x#";
+}
+"##;
+    let l = lex(src, false);
+    // Every string ends where it should: `b = 1;` and `f = 2;` are code, not string text.
+    let strings: Vec<_> = l
+        .string_ranges
+        .iter()
+        .map(|r| &src[r.start..r.end])
+        .collect();
+    assert_eq!(
+        strings,
+        vec![
+            "\"#\"",
+            "\"#not an expression\"",
+            "\"price #5 and #10\"",
+            "\"#5\"",
+            "\"#x#\"",
+        ],
+        "strings: {strings:?}"
+    );
+    for n in ["1", "2"] {
+        assert!(
+            l.tokens
+                .iter()
+                .any(|t| t.category == TokenCategory::Number && &src[t.start..t.end] == n),
+            "`{n}` must be lexed as code: {:#?}",
+            l.tokens
+        );
+    }
+}
+
 #[test]
 fn parses_script_cfc_accessors_docblock_and_outline() {
     let src = r#"/**
