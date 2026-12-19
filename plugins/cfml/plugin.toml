@@ -71,25 +71,25 @@ icon = "icons/cfs.svg"
 id = "open-cfdocs"
 title = "CFML: Open CFDocs for Current Word"
 category = "CFML"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "open-engine-docs"
 title = "CFML: Open Engine Docs for Current Word"
 category = "CFML"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "open-application-file"
 title = "CFML: Open Active Application File"
 category = "CFML"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "go-to-matching-tag"
 title = "CFML: Go to Matching Tag"
 category = "CFML"
-when = "editorLang == cfml"
+when = "editorLangId == cfml || editorLang == cfml"
 
 [[contributes.commands]]
 id = "copy-package"
@@ -100,19 +100,19 @@ category = "CFML"
 id = "insert-cfdump"
 title = "CFML: Insert cfdump / writeDump"
 category = "CFML"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "toggle-cfml-comment"
 title = "CFML: Toggle CFML Comment"
 category = "CFML"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "fold-all-functions"
 title = "CFML: Show Function Summary"
 category = "CFML"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "reindex-workspace"
@@ -133,13 +133,13 @@ category = "CFML"
 id = "generate-docblock"
 title = "CFML: Generate DocBlock Comment"
 category = "CFML"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "run-cflint-now"
 title = "CFML: Run CFLint on Current File"
 category = "CFML"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 
 [[contributes.menus]]
 menu = "tools"
@@ -156,60 +156,60 @@ command = "show-code-map-stats"
 [[contributes.menus]]
 menu = "tools"
 command = "run-cflint-now"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "open-cfdocs"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "open-engine-docs"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "open-application-file"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "go-to-matching-tag"
-when = "editorLang == cfml"
+when = "editorLangId == cfml || editorLang == cfml"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-package"
-when = "editorLang == cfml"
+when = "editorLangId == cfml || editorLang == cfml"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "insert-cfdump"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "toggle-cfml-comment"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "generate-docblock"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "run-cflint-now"
-when = "editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
