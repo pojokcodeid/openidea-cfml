@@ -92,6 +92,23 @@ Step 4 is not optional: `box` is usually **not** on the application's own `PATH`
 
 CFML/CFScript snippets appear in the completion popup; the whole set can be browsed under **Settings → Editor → Live Templates**.
 
+#### First install: import the template pack
+
+The plugin's own snippet contributions are hit by the known issue below, so on a fresh install import the
+bundled pack instead — it lands as regular live templates and needs no plugin contribution:
+
+1. **File → Manage IDE Settings → Import Settings…**
+2. Pick `cfml-template-v3.zip` (repository root — 32 CFML/CFScript templates: `component`, `function`,
+   `cfquery`, `cfloop`, `foreach`, …).
+3. The summary reads **Live templates: 32 imported** → click **Import**.
+4. **Restart OpenIDEA.** Settings opens in a separate window by default, and the project window only
+   learns about the import from that window afterwards; until it reloads the editor still offers the old
+   list, which looks exactly like "the snippets are not there".
+
+Check it in a `.cfc`/`.cfm`: type `cfq` and press **⌃Space** (`cfquery` is offered), or press **⌘J** to
+browse every template. The same 32 are listed under **Settings → Editor → Live Templates**, group
+**CFML**.
+
 **Known issue** — [l0ng-ai/openidea#10917](https://github.com/l0ng-ai/openidea/issues/10917): snippets contributed by a plugin are not registered while Settings opens in a separate window. If no CFML snippets show up:
 
 1. **Settings → Appearance & Behavior → Appearance** → turn **off** *Open Settings in a separate window* (Settings then opens as a dialog in the project window).
