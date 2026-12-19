@@ -17,7 +17,7 @@ use cfml_core::parser::{ParsedFile, parse};
 use cfml_core::{DocCache, is_cfs_path};
 use openidea_plugin::search::{SearchItem, SearchPage, SearchProvider, SearchTarget};
 use openidea_plugin::{
-    Context, Error, Event, EventKind, Invocation, Location, Plugin, host, register_plugin,
+    Context, Error, Event, EventKind, Invocation, Location, LogLevel, Plugin, host, register_plugin,
 };
 use std::collections::HashMap;
 
@@ -69,11 +69,22 @@ impl CfmlPlugin {
         project: &openidea_plugin::Project,
         root: &str,
     ) -> Vec<WorkspaceCfc> {
+        // The whole workspace is read, lexed and parsed inside *one* host call, and a plain
+        // call only gets 5·10⁹ fuel — roughly half a second of wasm work, which a project of
+        // this size sits right on top of (exhausting it disables the plugin, colours and all).
+        // Opening a task is the host's own escape hatch: while one is open the call runs on
+        // the background budget, twelve times the fuel and 60 s of wall clock instead of 5.
+        // It also shows "Indexing CFML components" in the status bar, which is what is happening.
+        let task = host::begin_task("Indexing CFML components", false);
+        host::log(LogLevel::Info, "cfml: workspace index started");
         let webroot = setting_str("webroot").unwrap_or_default();
         let mut cfcs = Vec::new();
         let mut files_list = Vec::new();
         let mut seen = std::collections::HashSet::new();
         let norm_root = root.trim_end_matches(['/', '\\']).replace('\\', "/");
+        // Counted so `report` can renew the budget as the index progresses: the host refills
+        // it on every report, so a long index is never cut off mid-way.
+        let mut scanned = 0u32;
         for pattern in ["**/*.cfc", "**/*.cfm", "**/*.cfml", "**/*.cfs"] {
             if let Ok(paths) = project.find_files(pattern, 2000) {
                 for found in paths {
@@ -102,11 +113,20 @@ impl CfmlPlugin {
                     {
                         cfcs.push(cfc);
                     }
+                    scanned += 1;
+                    if scanned.is_multiple_of(16) {
+                        task.report(scanned, None, Some("CFML files"));
+                    }
                 }
             }
         }
         files_list.sort();
         cfcs.sort_by(|a, b| a.dotted_path.cmp(&b.dotted_path));
+        host::log(
+            LogLevel::Info,
+            &format!("cfml: workspace index done: {} component(s), {} file(s)", cfcs.len(), files_list.len()),
+        );
+        drop(task);
         self.project_files.insert(root.to_owned(), files_list);
         self.workspace_cfcs.insert(root.to_owned(), cfcs.clone());
         cfcs
@@ -176,6 +196,7 @@ pub(crate) fn configured_completion_opts() -> CompletionOptions {
 impl Plugin for CfmlPlugin {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
         let _ = host::subscribe(EventKind::FileSaved);
+        host::log(LogLevel::Info, "cfml: activated");
         Ok(())
     }
 

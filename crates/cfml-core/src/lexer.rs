@@ -1041,14 +1041,30 @@ fn lex_sql_body(text: &str, start: usize, end: usize, res: &mut LexResult) {
 
 /// Whether `word` occurs in `s` as a whole word, so `FROM` matches `FROM users` / `from users`
 /// but not `FROMAGE`. SQL is written in every case, so the match ignores it.
+///
+/// Compares in place: this runs for every string of every file the workspace index lexes, so
+/// an allocation here would be paid thousands of times over.
 fn has_word(s: &str, word: &str) -> bool {
-    let lower = s.to_ascii_lowercase();
-    let needle = word.to_ascii_lowercase();
-    lower.match_indices(&needle).any(|(at, _)| {
-        let before = s[..at].chars().next_back();
-        let after = s[at + word.len()..].chars().next();
-        before.is_none_or(|c| !is_ident_char(c as u8)) && after.is_none_or(|c| !is_ident_char(c as u8))
-    })
+    let sb = s.as_bytes();
+    let wb = word.as_bytes();
+    if wb.is_empty() || sb.len() < wb.len() {
+        return false;
+    }
+    let (first_low, first_up) = (wb[0].to_ascii_lowercase(), wb[0].to_ascii_uppercase());
+    for at in 0..=(sb.len() - wb.len()) {
+        if sb[at] != first_low && sb[at] != first_up {
+            continue;
+        }
+        if !sb[at..at + wb.len()].eq_ignore_ascii_case(wb) {
+            continue;
+        }
+        let before = at == 0 || !is_ident_char(sb[at - 1]);
+        let after = at + wb.len() == sb.len() || !is_ident_char(sb[at + wb.len()]);
+        if before && after {
+            return true;
+        }
+    }
+    false
 }
 
 /// Object kinds `CREATE` / `ALTER` / `DROP` may be followed by. A word from this list is what
@@ -1079,41 +1095,71 @@ const DDL_OBJECTS: &[&str] = &[
 /// real (`SELECT`…`FROM`, `UPDATE`…`SET`, a DDL object after `CREATE`/`ALTER`/`DROP`).
 /// This is what colours a query parked in a variable, `LOCAL.txtQuery = "…"`, which is
 /// never an argument of `queryExecute(...)` and never inside `<cfquery>`.
+///
+/// The keyword test runs on raw bytes and allocates nothing: this is called for *every*
+/// string of *every* file, and a workspace index call must stay inside the host's per-call
+/// CPU budget (5·10⁹ fuel), which a few allocations per string can blow through on a
+/// project the size of this one.
 pub(crate) fn looks_like_sql(content: &str) -> bool {
-    // The quotes are part of `content`; drop them along with the whitespace before them so the
-    // first word is the statement keyword, not `"` or the newline right behind it.
-    let trimmed =
-        content.trim_start_matches(|c: char| c.is_whitespace() || c == '"' || c == '\'');
-    let mut words = trimmed.split_whitespace();
-    let Some(first) = words.next() else {
+    let b = content.as_bytes();
+    // Skip the opening quotes and whitespace — the quotes are part of `content`.
+    let mut start = 0;
+    while start < b.len() && (b[start].is_ascii_whitespace() || b[start] == b'"' || b[start] == b'\'')
+    {
+        start += 1;
+    }
+    // …and any punctuation (`#SELECT`, so a leading interpolation does not hide the keyword).
+    let mut i = start;
+    while i < b.len() && !is_ident_char(b[i]) {
+        i += 1;
+    }
+    let kw_start = i;
+    while i < b.len() && is_ident_char(b[i]) {
+        i += 1;
+    }
+    // The keyword is ASCII and short; anything else — prose, HTML, JSON — returns right here
+    // without reading the rest of the string.
+    let kw = &b[kw_start..i];
+    let Some(first) = SQL_STARTERS
+        .iter()
+        .find(|k| kw.len() == k.len() && kw.eq_ignore_ascii_case(k.as_bytes()))
+    else {
         return false;
     };
-    // A leading `#...#` or a stray punctuation mark does not make the statement start later.
-    let first = first.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_');
-    let rest = &trimmed[first.len()..];
+    // `i` only ever stopped on a non-ASCII byte's first byte or an ASCII byte, so it is a
+    // character boundary, and so is `start`.
+    let stmt = content[start..].trim_end_matches(|c: char| c.is_whitespace() || c == '"' || c == '\'');
+    let rest = &content[i..];
     // A keyword alone is not a query: `"Delete from cart"` and `"Please select a file from
     // disk"` are sentences. The clause, the bind parameter or the terminator is what a real
     // statement has and prose does not.
-    let shaped = has_sql_shape(trimmed);
-    match first.to_ascii_uppercase().as_str() {
-        "SELECT" => shaped && has_word(rest, "FROM"),
-        "INSERT" => shaped && has_word(rest, "INTO"),
-        "MERGE" => shaped && has_word(rest, "INTO"),
-        "UPDATE" => shaped && has_word(rest, "SET"),
-        "DELETE" => shaped && has_word(rest, "FROM"),
+    match *first {
+        "SELECT" => has_sql_shape(stmt) && has_word(rest, "FROM"),
+        "INSERT" | "MERGE" => has_sql_shape(stmt) && has_word(rest, "INTO"),
+        "UPDATE" => has_sql_shape(stmt) && has_word(rest, "SET"),
+        "DELETE" => has_sql_shape(stmt) && has_word(rest, "FROM"),
         // Narrow enough on their own: `TRUNCATE TABLE` and `CREATE TABLE` are never a sentence.
-        "TRUNCATE" => words.next().is_some_and(|w| w.eq_ignore_ascii_case("TABLE")),
+        "TRUNCATE" => rest
+            .split_whitespace()
+            .next()
+            .is_some_and(|w| w.eq_ignore_ascii_case("TABLE")),
         // `CREATE OR REPLACE VIEW` and friends: skip the qualifiers before the object.
-        "CREATE" | "ALTER" | "DROP" => words
-            .by_ref()
+        "CREATE" | "ALTER" | "DROP" => rest
+            .split_whitespace()
             .take(3)
             .find(|w| !w.eq_ignore_ascii_case("OR") && !w.eq_ignore_ascii_case("REPLACE"))
             .is_some_and(|w| DDL_OBJECTS.iter().any(|o| o.eq_ignore_ascii_case(w))),
         // A common-table-expression `WITH`; prose that opens with "With" has no SELECT in it.
-        "WITH" => shaped && has_word(rest, "SELECT") && has_word(rest, "FROM"),
+        "WITH" => has_sql_shape(stmt) && has_word(rest, "SELECT") && has_word(rest, "FROM"),
         _ => false,
     }
 }
+
+/// Words that may open a statement — the whole fast path of [`looks_like_sql`] hangs on this
+/// list, so it stays short and the entries stay uppercase ASCII.
+const SQL_STARTERS: &[&str] = &[
+    "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "ALTER", "DROP", "WITH",
+];
 
 /// Clauses a real statement carries and a sentence mentioning one does not: a
 /// `WHERE`/`ORDER BY`/`VALUES` …, a `:bind` parameter, or a trailing `;`. Case is irrelevant —

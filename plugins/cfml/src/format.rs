@@ -180,6 +180,10 @@ pub(crate) fn format_document(doc: &LfDoc, range: Option<Range>) -> Result<Vec<T
         args.push(settings);
     }
 
+    // `box` needs ~3.5 s to start, which is close to the 5 s wall clock a plain call gets.
+    // The task stretches that to the 60 s background budget while the formatter runs (and
+    // tells the user what is taking the moment).
+    let task = host::begin_task("Formatting CFML", false);
     let run = host::run_process("box", &args, None).map_err(|e| match e {
         // Say what to do: the host would only hint that no formatter is available.
         Error::Denied(_) => Error::Failed(
@@ -192,6 +196,7 @@ pub(crate) fn format_document(doc: &LfDoc, range: Option<Range>) -> Result<Vec<T
         ),
         other => Error::Failed(format!("box cfformat could not run: {other}")),
     })?;
+    drop(task);
     if run.status != Some(0) {
         return Err(Error::Failed(format!("box cfformat: {}", failure_message(&run))));
     }
