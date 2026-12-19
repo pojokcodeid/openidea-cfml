@@ -50,21 +50,24 @@ cargo test --workspace   # unit + MockHost integration tests
 
 **Install or update the package**
 
-The installed copy lives under OpenIDEA's app-data directory. The small file `active` names the current version directory (it changes with every install):
+The installed copy lives under OpenIDEA's app-data directory. The tiny file `active` names the current version directory — read it instead of hard-coding a name, because the host may suffix it (e.g. `0.1.0` or `0.1.0~18f23beb16734298-28573`):
 
 ```sh
 P="$HOME/Library/Application Support/ai.l0ng.openidea/plugins/cfmleditor.cfml"
-ACTIVE="$(cat "$P/active")"        # e.g. 0.1.0~18f23beb16734298-28573
+ACTIVE="$(cat "$P/active")"        # e.g. 0.1.0
+D="$P/$ACTIVE"
 
-cp plugins/cfml/dist/plugin.wasm   "$P/$ACTIVE/dist/plugin.wasm"
-cp plugins/cfml/plugin.toml        "$P/$ACTIVE/plugin.toml"
-cp plugins/cfml/settings/*.json    "$P/$ACTIVE/settings/"
-rm -f "$P/$ACTIVE/.package-hash"   # let the host re-hash (see below)
+cp plugins/cfml/dist/plugin.wasm "$D/dist/plugin.wasm"
+cp plugins/cfml/plugin.toml      "$D/plugin.toml"
+cp -R plugins/cfml/settings/.    "$D/settings/"
+cp -R plugins/cfml/snippets/.    "$D/snippets/"
+cp -R plugins/cfml/templates/.   "$D/templates/"
+rm -f "$D/.package-hash"         # let the host re-hash (see below)
 ```
 
 Restart OpenIDEA afterwards.
 
-> **Always delete `.package-hash` after replacing files.** Contribution caches are keyed by the package hash, so a stale hash makes the host keep reading the old manifest — for example the `formatting` provider never appears in the formatter settings.
+> **Always delete `.package-hash` after replacing files.** Contribution caches are keyed by the package hash, so a stale hash makes the host keep reading the old manifest — for example the `formatting` provider never appears in the formatter settings. The host rewrites the file on the next start.
 
 For day-to-day development you can skip the copy entirely and use the plugin tool instead:
 
@@ -91,8 +94,10 @@ CFML/CFScript snippets appear in the completion popup; the whole set can be brow
 
 **Known issue** — [l0ng-ai/openidea#10917](https://github.com/l0ng-ai/openidea/issues/10917): snippets contributed by a plugin are not registered while Settings opens in a separate window. If no CFML snippets show up:
 
-1. **Settings → Appearance** → turn **off** *Open Settings in a separate window* (Settings then opens as a dialog in the project window).
+1. **Settings → Appearance & Behavior → Appearance** → turn **off** *Open Settings in a separate window* (Settings then opens as a dialog in the project window).
 2. Close and reopen Settings — the snippets are registered on the next load.
+
+Press **⌃Space** in a `.cfc`/`.cfm` to check; **⌘J** inserts a live template by name.
 
 ### 4. SQL highlighting
 
@@ -123,8 +128,8 @@ box cfformat run path/to/Component.cfc
 #### Enable it (four steps)
 
 1. **Grant `process:box` and choose the `box` executable** — [Setup Guide §2](#2-grant-permissions).
-2. **Settings → Code Style → Formatter → Plugin Formatters** — set *CFML* and *CFScript* to `cfmleditor.cfml`. The entry only shows up once an enabled plugin contributes a formatter, so restart OpenIDEA first if it is missing.
-3. **Run it**: *Reformat Code* from the Code menu, or Find Action (⌘⇧A) → “Reformat Code”.
+2. **Settings → Editor → Code Style → Formatter** (the *Formatter* tab, not *General*) — set *CFML* and *CFScript* to `cfmleditor.cfml`. The **Plugin Formatters** section only appears once an enabled plugin contributes a formatter, so restart OpenIDEA first if it is missing.
+3. **Run it**: *Reformat Code* from the **Code** menu (⌘⌥L), or Find Action (⌘⇧A) → “Reformat Code”.
 4. **Optionally on every save**: **Settings → Tools → Actions on Save** → turn on **Reformat code** (the `editor.formatOnSave` setting, off by default).
 
 #### Settings (Settings → CFML → Editor & Completion → *Formatting*)
@@ -153,10 +158,10 @@ box cfformat run path/to/Component.cfc
 | Hint: *“CFML formatting needs the process:box permission…”* | `process:box` was declined or never granted. | Settings → Plugins → CFML → Permissions → check `process:box` ([§2](#2-grant-permissions)). |
 | Hint: *“box (CommandBox) was not found…”* | The executable is not on the app's `PATH`, or was never chosen. | Install CommandBox, then **Choose executable…** in the same permission row. |
 | Hint: *“box cfformat: Unable to parse …”* | The file has a CFML syntax error cfformat cannot recover from. | Fix the file; the buffer is left untouched. |
-| No CFML snippets in completion | [Issue #10917](https://github.com/l0ng-ai/openidea/issues/10917): Settings in a separate window skips plugin snippets. | Settings → Appearance → *Open Settings in a separate window* **off**, reopen Settings ([§3](#3-snippets--live-templates)). |
+| No CFML snippets in completion | [Issue #10917](https://github.com/l0ng-ai/openidea/issues/10917): Settings in a separate window skips plugin snippets. | Settings → Appearance & Behavior → Appearance → *Open Settings in a separate window* **off**, reopen Settings ([§3](#3-snippets--live-templates)). |
 | No *Plugin Formatters* entry for CFML | The host still reads the old manifest. | Replace the files and delete `.package-hash` ([§1](#1-install-the-plugin)), then restart. |
-| Reformat Code does nothing and shows nothing | Format on save is off and no explicit action ran, or the formatter setting is off. | Run *Reformat Code* explicitly; check `cfformatEnabled` and `editor.formatOnSave`. |
-| Colour of SQL identifiers is wrong | Another theme overrides the `--syn-*` variables. | Pick the theme under Settings → Appearance; the plugin reads its colours only. |
+| Reformat Code does nothing and shows nothing | `process:box` was declined, or `box` was never chosen — the host swallows it into “no formatter”. | Settings → Plugins → CFML → Permissions → check `process:box` **and** pick the executable ([§2](#2-grant-permissions)). |
+| Colour of SQL identifiers is wrong | Another theme overrides the `--syn-*` variables. | Pick the theme under Settings → Appearance & Behavior → Appearance; the plugin reads its colours only. |
 
 ---
 

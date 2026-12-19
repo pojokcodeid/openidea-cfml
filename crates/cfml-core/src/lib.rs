@@ -133,10 +133,11 @@ impl<T: Default> DocCache<T> {
             c.version != version || c.text_len != len || c.text_hash != hash
         });
         if needs_reset {
-            if self.entries.len() >= self.max_entries && !self.entries.contains_key(path) {
-                if let Some(evict) = self.entries.keys().next().cloned() {
-                    self.entries.remove(&evict);
-                }
+            if self.entries.len() >= self.max_entries
+                && !self.entries.contains_key(path)
+                && let Some(evict) = self.entries.keys().next().cloned()
+            {
+                self.entries.remove(&evict);
             }
             self.entries.insert(
                 path.to_owned(),

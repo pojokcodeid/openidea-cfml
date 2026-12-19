@@ -778,7 +778,7 @@ fn parse_script_block(
                         init_method,
                         hint,
                         start: tok.start,
-                        end: end,
+                        end,
                         header_start: tok.start,
                         header_end: tok.end,
                         header_span: TextSpan::default(),
@@ -790,12 +790,11 @@ fn parse_script_block(
                 // Property declaration at component level
                 if w.eq_ignore_ascii_case("property")
                     && brace_depth <= comp_depth.unwrap_or(0)
+                    && let Some((prop, next_i)) = parse_script_property(text, lex, &toks, i)
                 {
-                    if let Some((prop, next_i)) = parse_script_property(text, lex, &toks, i) {
-                        parsed.properties.push(prop);
-                        i = next_i;
-                        continue;
-                    }
+                    parsed.properties.push(prop);
+                    i = next_i;
+                    continue;
                 }
 
                 // Function declaration: `[access] [static] [returntype] function name(...)`

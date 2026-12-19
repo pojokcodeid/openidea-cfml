@@ -297,49 +297,48 @@ pub fn hover(
 
     // 1. Check if hovering over a tag attribute name or tag name
     for tag in &lex.tags {
-        if offset >= tag.name_start && offset <= tag.name_end && tag.is_cf_tag {
-            if let Some(entry) = cat.get_tag(&tag.name) {
-                return Some(HoverResult {
-                    markdown: format_entry_markdown(entry, engine),
-                    span: Some(lines.span_at(text, tag.name_start, tag.name_end)),
-                });
-            }
+        if offset >= tag.name_start && offset <= tag.name_end && tag.is_cf_tag
+            && let Some(entry) = cat.get_tag(&tag.name)
+        {
+            return Some(HoverResult {
+                markdown: format_entry_markdown(entry, engine),
+                span: Some(lines.span_at(text, tag.name_start, tag.name_end)),
+            });
         }
         for attr in &tag.attributes {
-            if offset >= attr.name_start && offset <= attr.name_end && tag.is_cf_tag {
-                if let Some(entry) = cat.get_tag(&tag.name)
-                    && let Some(param) = entry
-                        .params
-                        .iter()
-                        .find(|p| p.name.eq_ignore_ascii_case(&attr.name))
-                {
-                    let req = if param.required { "required" } else { "optional" };
-                    let mut md = format!(
-                        "**{}.{}** (`{}`, {req})",
-                        entry.name, param.name, param.param_type
-                    );
-                    if !param.default_value.is_empty() {
-                        md.push_str(&format!(" · default: `{}`", param.default_value));
-                    }
-                    if !param.description.is_empty() {
-                        md.push_str(&format!("\n\n{}", param.description));
-                    }
-                    if !param.values.is_empty() {
-                        md.push_str(&format!(
-                            "\n\nValues: {}",
-                            param
-                                .values
-                                .iter()
-                                .map(|v| format!("`{v}`"))
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ));
-                    }
-                    return Some(HoverResult {
-                        markdown: md,
-                        span: Some(lines.span_at(text, attr.name_start, attr.name_end)),
-                    });
+            if offset >= attr.name_start && offset <= attr.name_end && tag.is_cf_tag
+                && let Some(entry) = cat.get_tag(&tag.name)
+                && let Some(param) = entry
+                    .params
+                    .iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(&attr.name))
+            {
+                let req = if param.required { "required" } else { "optional" };
+                let mut md = format!(
+                    "**{}.{}** (`{}`, {req})",
+                    entry.name, param.name, param.param_type
+                );
+                if !param.default_value.is_empty() {
+                    md.push_str(&format!(" · default: `{}`", param.default_value));
                 }
+                if !param.description.is_empty() {
+                    md.push_str(&format!("\n\n{}", param.description));
+                }
+                if !param.values.is_empty() {
+                    md.push_str(&format!(
+                        "\n\nValues: {}",
+                        param
+                            .values
+                            .iter()
+                            .map(|v| format!("`{v}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                }
+                return Some(HoverResult {
+                    markdown: md,
+                    span: Some(lines.span_at(text, attr.name_start, attr.name_end)),
+                });
             }
         }
     }
@@ -507,90 +506,71 @@ pub fn complete(
     }
 
     // 2. Inside a tag `<cf...` or attribute / attribute value
-    if !lex.is_in_script(offset) {
-        if let Some(ctx) = detect_tag_completion_context(text, offset) {
-            match ctx {
-                TagCursorContext::TagName => {
-                    if opts.global_tags {
-                        for entry in cat.all_tags() {
-                            if !entry.supports_engine(opts.engine) {
-                                continue;
-                            }
-                            let insert = build_tag_insert(entry, opts);
-                            items.push(CompletionCandidate {
-                                label: entry.name.clone(),
-                                detail: Some("CFML Tag".into()),
-                                kind: CfcCompletionKind::Keyword,
-                                insert_text: insert,
-                                snippet: true,
-                                documentation: Some(entry.description.clone()),
-                                sort_text: Some(format!("0_{}", entry.name)),
-                            });
+    if !lex.is_in_script(offset)
+        && let Some(ctx) = detect_tag_completion_context(text, offset)
+    {
+        match ctx {
+            TagCursorContext::TagName => {
+                if opts.global_tags {
+                    for entry in cat.all_tags() {
+                        if !entry.supports_engine(opts.engine) {
+                            continue;
                         }
+                        let insert = build_tag_insert(entry, opts);
+                        items.push(CompletionCandidate {
+                            label: entry.name.clone(),
+                            detail: Some("CFML Tag".into()),
+                            kind: CfcCompletionKind::Keyword,
+                            insert_text: insert,
+                            snippet: true,
+                            documentation: Some(entry.description.clone()),
+                            sort_text: Some(format!("0_{}", entry.name)),
+                        });
                     }
+                }
+                return items;
+            }
+            TagCursorContext::AttrName(tag_name) => {
+                if let Some(entry) = cat.get_tag(&tag_name) {
+                    let q = opts.quote_type.quote_str();
+                    for p in &entry.params {
+                        let insert = if q.is_empty() {
+                            format!("{}=", p.name)
+                        } else {
+                            format!("{}={q}$1{q}$0", p.name)
+                        };
+                        items.push(CompletionCandidate {
+                            label: p.name.clone(),
+                            detail: Some(p.param_type.clone()),
+                            kind: CfcCompletionKind::Property,
+                            insert_text: insert,
+                            snippet: !q.is_empty(),
+                            documentation: Some(p.description.clone()),
+                            sort_text: Some(format!(
+                                "{}_{}",
+                                if p.required { "0" } else { "1" },
+                                p.name
+                            )),
+                        });
+                    }
+                }
+                return items;
+            }
+            TagCursorContext::AttrValue { tag_name, attr_name } => {
+                if attr_name.eq_ignore_ascii_case("extends")
+                    || attr_name.eq_ignore_ascii_case("implements")
+                {
+                    push_cfc_path_completions(workspace_cfcs, &mut items);
                     return items;
                 }
-                TagCursorContext::AttrName(tag_name) => {
-                    if let Some(entry) = cat.get_tag(&tag_name) {
-                        let q = opts.quote_type.quote_str();
-                        for p in &entry.params {
-                            let insert = if q.is_empty() {
-                                format!("{}=", p.name)
-                            } else {
-                                format!("{}={q}$1{q}$0", p.name)
-                            };
+                if attr_name.eq_ignore_ascii_case("template") {
+                    for f in project_files.iter().take(200) {
+                        if f.ends_with(".cfm") || f.ends_with(".cfml") || f.ends_with(".inc") {
                             items.push(CompletionCandidate {
-                                label: p.name.clone(),
-                                detail: Some(p.param_type.clone()),
-                                kind: CfcCompletionKind::Property,
-                                insert_text: insert,
-                                snippet: !q.is_empty(),
-                                documentation: Some(p.description.clone()),
-                                sort_text: Some(format!(
-                                    "{}_{}",
-                                    if p.required { "0" } else { "1" },
-                                    p.name
-                                )),
-                            });
-                        }
-                    }
-                    return items;
-                }
-                TagCursorContext::AttrValue { tag_name, attr_name } => {
-                    if attr_name.eq_ignore_ascii_case("extends")
-                        || attr_name.eq_ignore_ascii_case("implements")
-                    {
-                        push_cfc_path_completions(workspace_cfcs, &mut items);
-                        return items;
-                    }
-                    if attr_name.eq_ignore_ascii_case("template") {
-                        for f in project_files.iter().take(200) {
-                            if f.ends_with(".cfm") || f.ends_with(".cfml") || f.ends_with(".inc") {
-                                items.push(CompletionCandidate {
-                                    label: f.clone(),
-                                    detail: Some("Template file".into()),
-                                    kind: CfcCompletionKind::Value,
-                                    insert_text: f.clone(),
-                                    snippet: false,
-                                    documentation: None,
-                                    sort_text: None,
-                                });
-                            }
-                        }
-                        return items;
-                    }
-                    if let Some(entry) = cat.get_tag(&tag_name)
-                        && let Some(param) = entry
-                            .params
-                            .iter()
-                            .find(|p| p.name.eq_ignore_ascii_case(&attr_name))
-                    {
-                        for val in &param.values {
-                            items.push(CompletionCandidate {
-                                label: val.clone(),
-                                detail: Some(format!("{}.{}", entry.name, param.name)),
+                                label: f.clone(),
+                                detail: Some("Template file".into()),
                                 kind: CfcCompletionKind::Value,
-                                insert_text: val.clone(),
+                                insert_text: f.clone(),
                                 snippet: false,
                                 documentation: None,
                                 sort_text: None,
@@ -599,6 +579,25 @@ pub fn complete(
                     }
                     return items;
                 }
+                if let Some(entry) = cat.get_tag(&tag_name)
+                    && let Some(param) = entry
+                        .params
+                        .iter()
+                        .find(|p| p.name.eq_ignore_ascii_case(&attr_name))
+                {
+                    for val in &param.values {
+                        items.push(CompletionCandidate {
+                            label: val.clone(),
+                            detail: Some(format!("{}.{}", entry.name, param.name)),
+                            kind: CfcCompletionKind::Value,
+                            insert_text: val.clone(),
+                            snippet: false,
+                            documentation: None,
+                            sort_text: None,
+                        });
+                    }
+                }
+                return items;
             }
         }
     }
@@ -1045,10 +1044,10 @@ pub fn signature_help(
             {
                 return Some(user_fn_sig_help(f, active_param));
             }
-        } else if r.eq_ignore_ascii_case("this") || r.eq_ignore_ascii_case("variables") {
-            if let Some((_, f)) = find_self_or_parent_function(parsed, workspace_cfcs, &fn_name) {
-                return Some(user_fn_sig_help(f, active_param));
-            }
+        } else if (r.eq_ignore_ascii_case("this") || r.eq_ignore_ascii_case("variables"))
+            && let Some((_, f)) = find_self_or_parent_function(parsed, workspace_cfcs, &fn_name)
+        {
+            return Some(user_fn_sig_help(f, active_param));
         }
         if let Some(cfc) = resolve_var_cfc(parsed, root, workspace_cfcs)
             && let Some((_, f)) = find_function_in_chain(workspace_cfcs, cfc, &fn_name)
