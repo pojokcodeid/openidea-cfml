@@ -1090,11 +1090,17 @@ const DDL_OBJECTS: &[&str] = &[
 
 /// Whether a string literal is an SQL statement rather than prose.
 ///
-/// The test is a statement keyword **first** — a string that merely mentions databases
-/// (`"Create a new user record"`) never passes — plus the clause that makes the statement
-/// real (`SELECT`…`FROM`, `UPDATE`…`SET`, a DDL object after `CREATE`/`ALTER`/`DROP`).
-/// This is what colours a query parked in a variable, `LOCAL.txtQuery = "…"`, which is
-/// never an argument of `queryExecute(...)` and never inside `<cfquery>`.
+/// Two shapes pass, matching what a CFML developer actually writes:
+///
+/// * a **statement** — a keyword first (`SELECT`…`FROM`, `UPDATE`…`SET`, a DDL object after
+///   `CREATE`/`ALTER`/`DROP`) plus the body that makes it a statement;
+/// * a **fragment** — the words that open the pieces a query is assembled from,
+///   `LOCAL.sqlq &= "AND company_id = :company_id"`, plus an SQL signal in the rest.
+///
+/// A string that merely mentions databases (`"Create a new user record"`) or prose that
+/// opens with a fragment word (`"and then we ship it"`) never passes. This is what colours a
+/// query parked in a variable, `LOCAL.txtQuery = "…"`, which is never an argument of
+/// `queryExecute(...)` and never inside `<cfquery>`.
 ///
 /// The keyword test runs on raw bytes and allocates nothing: this is called for *every*
 /// string of *every* file, and a workspace index call must stay inside the host's per-call
@@ -1120,11 +1126,24 @@ pub(crate) fn looks_like_sql(content: &str) -> bool {
     // The keyword is ASCII and short; anything else — prose, HTML, JSON — returns right here
     // without reading the rest of the string.
     let kw = &b[kw_start..i];
+    let found = |list: &'static [&'static str]| {
+        list.iter()
+            .any(|k| kw.len() == k.len() && kw.eq_ignore_ascii_case(k.as_bytes()))
+    };
     let Some(first) = SQL_STARTERS
         .iter()
         .find(|k| kw.len() == k.len() && kw.eq_ignore_ascii_case(k.as_bytes()))
     else {
-        return false;
+        // A fragment of a query being assembled across several statements. Its keyword alone
+        // proves nothing (`"and then"`), so the rest of the string has to carry SQL.
+        if !found(SQL_FRAGMENTS) {
+            return false;
+        }
+        // `"WHERE"` on its own is not a fragment either: like the Neovim config this mirrors,
+        // the keyword must be followed by whitespace.
+        return i < b.len()
+            && b[i].is_ascii_whitespace()
+            && has_sql_signal(&content[i..]);
     };
     // `i` only ever stopped on a non-ASCII byte's first byte or an ASCII byte, so it is a
     // character boundary, and so is `start`.
@@ -1134,7 +1153,10 @@ pub(crate) fn looks_like_sql(content: &str) -> bool {
     // disk"` are sentences. The clause, the bind parameter or the terminator is what a real
     // statement has and prose does not.
     match *first {
-        "SELECT" => has_sql_shape(stmt) && has_word(rest, "FROM"),
+        // A column list is often parked on its own — `sql = "SELECT a, b" & "FROM c"` — so a
+        // `SELECT` needs either the body of a statement or the table source. The other
+        // statements keep both tests: `"Delete from cart"` has a `FROM` and is still prose.
+        "SELECT" => has_sql_shape(stmt) || has_word(rest, "FROM"),
         "INSERT" | "MERGE" => has_sql_shape(stmt) && has_word(rest, "INTO"),
         "UPDATE" => has_sql_shape(stmt) && has_word(rest, "SET"),
         "DELETE" => has_sql_shape(stmt) && has_word(rest, "FROM"),
@@ -1150,7 +1172,7 @@ pub(crate) fn looks_like_sql(content: &str) -> bool {
             .find(|w| !w.eq_ignore_ascii_case("OR") && !w.eq_ignore_ascii_case("REPLACE"))
             .is_some_and(|w| DDL_OBJECTS.iter().any(|o| o.eq_ignore_ascii_case(w))),
         // A common-table-expression `WITH`; prose that opens with "With" has no SELECT in it.
-        "WITH" => has_sql_shape(stmt) && has_word(rest, "SELECT") && has_word(rest, "FROM"),
+        "WITH" => has_word(rest, "SELECT") && has_word(rest, "FROM"),
         _ => false,
     }
 }
@@ -1161,10 +1183,19 @@ const SQL_STARTERS: &[&str] = &[
     "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "ALTER", "DROP", "WITH",
 ];
 
+/// Words that may open a *piece* of a statement: the `AND`/`WHERE`/`ORDER BY` … a query is
+/// built out of, one string at a time. Kept in sync with the `FRAG_START` table of the
+/// Neovim config this plugin replaces, so a file looks the same in both editors.
+const SQL_FRAGMENTS: &[&str] = &[
+    "AND", "OR", "WHERE", "ON", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "FULL", "CROSS",
+    "GROUP", "ORDER", "HAVING", "SET", "FROM", "UNION", "VALUES", "LIMIT", "OFFSET",
+];
+
 /// Clauses a real statement carries and a sentence mentioning one does not: a
-/// `WHERE`/`ORDER BY`/`VALUES` …, a `:bind` parameter, or a trailing `;`. Case is irrelevant —
-/// `has_word` ignores it — and so is the exact mix: any one of them is enough. A line break is
-/// deliberately *not* one: `"Insert into the list below:\n1. first"` is a message, not a query.
+/// `WHERE`/`ORDER BY`/`VALUES` …, an SQL signal, the punctuation of a column list or a call,
+/// or a trailing `;`. Case is irrelevant — `has_word` ignores it — and so is the exact mix:
+/// any one of them is enough. A line break is deliberately *not* one:
+/// `"Insert into the list below:\n1. first"` is a message, not a query.
 fn has_sql_shape(s: &str) -> bool {
     const CLAUSES: &[&str] = &[
         "WHERE",
@@ -1183,13 +1214,42 @@ fn has_sql_shape(s: &str) -> bool {
     ];
     s.trim_end().ends_with(';')
         || CLAUSES.iter().any(|c| has_word(s, c))
-        // `:shiftgroupcode`, never `12:30` or `http:` — the colon must face a letter.
-        || s.match_indices(':').any(|(at, _)| {
-            s[at + 1..]
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_alphabetic())
-        })
+        || has_sql_signal(s)
+        // A column list, a call or a star: `SELECT a, b FROM c` and `SELECT count(*) FROM (…)`
+        // carry no clause at all, and no message is written like either.
+        || s.bytes().any(|c| matches!(c, b'(' | b')' | b',' | b'*'))
+}
+
+/// What makes the rest of a string read as SQL rather than as English: a `:bind` parameter,
+/// a qualified name (`EC.company_id`), a comparison, or the `by` of `GROUP BY`/`ORDER BY`.
+///
+/// The tests run on raw bytes, in one pass, and allocate nothing — see [`looks_like_sql`] for
+/// why that matters. A colon only counts when it faces a letter or an underscore, so `12:30`
+/// and `http://` stay prose; a dot only counts between identifier characters, so the `1. first`
+/// of an enumerated list stays prose too.
+fn has_sql_signal(s: &str) -> bool {
+    let b = s.as_bytes();
+    for at in 0..b.len() {
+        match b[at] {
+            b'=' | b'<' | b'>' => return true,
+            b':' if b
+                .get(at + 1)
+                .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') =>
+            {
+                return true
+            }
+            b'.' if at > 0
+                && (b[at - 1].is_ascii_alphanumeric() || b[at - 1] == b'_')
+                && b
+                    .get(at + 1)
+                    .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') =>
+            {
+                return true
+            }
+            _ => {}
+        }
+    }
+    has_word(s, "BY")
 }
 
 /// The string argument of `queryExecute(...)`: its body becomes an embedded `sql` region,

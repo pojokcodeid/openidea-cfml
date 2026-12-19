@@ -772,3 +772,55 @@ fn expression_tags_cfobject_cfinvoke_and_docblock_work() {
     assert_eq!(stats.templates, 1);
     assert_eq!(stats.explicit_functions, 1);
 }
+
+/// A query is usually assembled one piece at a time — `LOCAL.sqlq &= "AND company_id = :id"` —
+/// so a fragment keyword *plus* an SQL signal is enough to colour it, the same test the
+/// Neovim config this plugin replaces applies.
+#[test]
+fn sql_fragments_parked_in_string_variables_are_injected() {
+    let src = r#"component {
+    a = "AND mtdh.Paydate = :paydate";
+    b = "WHERE EC.company_id = :company_id";
+    c = "ORDER BY default_shift DESC";
+    d = "GROUP BY company_id";
+    e = "INNER JOIN TTARSHIFTGROUPDAILY ON TTAMSHIFTDAILY.code = TTARSHIFTGROUPDAILY.code";
+    f = "SELECT cntrd, TTAMSHIFTDAILY.daytype";
+}
+"#;
+    let l = lex(src, false);
+    let inj = build_injections(&l);
+    let sql: Vec<_> = inj.iter().filter(|i| i.language == "sql").collect();
+    assert_eq!(sql.len(), 6, "every fragment is a query: {inj:?}");
+    // The fragments get their identifiers coloured too, not just their keywords.
+    assert_eq!(
+        cat_after(&l, src, "Paydate", "mtdh."),
+        Some(TokenCategory::Variable)
+    );
+}
+
+/// The signal is what keeps English out: a string that merely starts with `and`, `where` or
+/// `select` stays an ordinary string, and so does a bare keyword.
+#[test]
+fn prose_that_starts_with_a_fragment_word_is_not_sql() {
+    let src = r#"component {
+    a = "and then we ship it";
+    b = "on the left";
+    c = "where is it";
+    d = "order";
+    e = "SELECT";
+    f = "Insert into the list below:
+    1. first";
+}
+"#;
+    let l = lex(src, false);
+    let inj = build_injections(&l);
+    assert!(
+        inj.is_empty(),
+        "none of these is a query, got {inj:?}: {src}"
+    );
+    assert!(
+        l.embedded_regions.is_empty(),
+        "no SQL region: {:?}",
+        l.embedded_regions
+    );
+}
