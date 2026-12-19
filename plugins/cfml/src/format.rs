@@ -114,7 +114,7 @@ pub(crate) fn edit_between(original: &str, formatted: &str) -> Vec<TextEdit> {
 }
 
 /// Drops ANSI escape sequences (CommandBox colours its errors).
-fn strip_ansi(raw: &str) -> String {
+pub(crate) fn strip_ansi(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     while let Some(c) = chars.next() {

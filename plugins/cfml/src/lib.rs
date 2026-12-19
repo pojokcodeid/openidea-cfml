@@ -4,6 +4,7 @@ mod commands;
 mod editor;
 mod format;
 mod indexing;
+mod lint;
 mod mcp;
 mod syntax;
 mod views;
@@ -34,6 +35,8 @@ pub struct CfmlPlugin {
     pub workspace_cfcs: HashMap<String, Vec<WorkspaceCfc>>,
     /// Keyed by project root -> cached project file list (for template completion).
     pub project_files: HashMap<String, Vec<String>>,
+    /// One-shot lint notifications (why CFLint had to degrade, if it had to).
+    pub lint: lint::LintState,
 }
 
 impl CfmlPlugin {
@@ -154,6 +157,11 @@ impl CfmlPlugin {
             self.project_files.remove(&root);
         }
     }
+
+    /// Lints `path` with CFLint and publishes the problems (see [`lint`]).
+    pub fn lint_file(&mut self, path: &str, announce: bool) -> Result<usize, Error> {
+        lint::lint_path(&mut self.lint, path, announce)
+    }
 }
 
 pub(crate) fn setting_bool(key: &str, default: bool) -> bool {
@@ -219,22 +227,30 @@ impl Plugin for CfmlPlugin {
             "generate-code-map" => commands::generate_code_map(self, ctx),
             "show-code-map-stats" => commands::show_code_map_stats(self, ctx),
             "generate-docblock" => commands::generate_docblock(self, ctx),
+            "run-cflint-now" => commands::run_cflint_now(self, ctx),
             _ => Err(Error::NotFound(format!("unknown CFML command {id}"))),
         }
     }
 
     fn handle_events(&mut self, events: &[Event], _ctx: &Invocation) {
-        let mut refresh = false;
+        let mut saved: Vec<String> = Vec::new();
         for ev in events {
             if let Event::FileSaved(path) = ev
                 && cfml_core::is_cfml_path(path)
             {
                 self.invalidate_project(path);
-                refresh = true;
+                saved.push(path.clone());
             }
         }
-        if refresh {
+        if !saved.is_empty() {
             host::refresh_view(views::CFML_EXPLORER_VIEW);
+        }
+        // Linting last: it runs a subprocess per save, and a broken tool must
+        // never keep the index and the explorer from being refreshed.
+        for path in &saved {
+            if let Err(e) = self.lint_file(path, false) {
+                host::log(LogLevel::Warn, &format!("cfml: lint of {path} failed: {e}"));
+            }
         }
     }
 }

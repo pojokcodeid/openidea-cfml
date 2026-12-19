@@ -219,6 +219,18 @@ pub fn reindex_workspace(
     Ok(None)
 }
 
+/// Lints the open file with CFLint now and reports the count, whatever the
+/// save-time linting does (it is the way to check the tool is wired up).
+pub fn run_cflint_now(
+    plugin: &mut crate::CfmlPlugin,
+    ctx: &Invocation,
+) -> Result<Option<String>, Error> {
+    let path = ctx.editor().map(|e| e.path()).ok_or("Open a CFML file first.")?;
+    let count = plugin.lint_file(&path, true)?;
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+    Ok(Some(format!("CFLint reported {count} error(s) in {name}.")))
+}
+
 pub fn generate_code_map(
     plugin: &mut crate::CfmlPlugin,
     ctx: &Invocation,

@@ -1,0 +1,18 @@
+{
+  "properties": {
+    "cflintEnabled": {
+      "type": "boolean",
+      "title": "Lint CFML with CFLint",
+      "description": "Run CFLint when a CFML file is saved and show its ERROR-severity issues as problems. Suppressions are honoured: `// CFLINT-DISABLE` on the line or above it, `@cflint-ignore RULE` in a function DocBlock, and `excludes` in the nearest .cflintrc.",
+      "default": true,
+      "group": "CFLint"
+    },
+    "cflintJar": {
+      "type": "string",
+      "title": "CFLint JAR path",
+      "description": "Path to CFLint's all-in-one JAR (for example ~/.CommandBox/cfml/modules/commandbox-cflint/lib/CFLint-1.5.0-all/CFLint-1.5.0-all.jar). Leave empty to use the JAR CommandBox installed under ~/.CommandBox, which needs the fs.read:~/.CommandBox permission; when neither is available CFLint runs through `box cflint` instead (about 10 seconds a file).",
+      "default": "",
+      "group": "CFLint"
+    }
+  }
+}

@@ -30,6 +30,8 @@ optional = [
     "project.write",
     "process:clif",
     "process:box",
+    "process:java",
+    "fs.read:~/.CommandBox",
 ]
 
 [capabilities.reasons]
@@ -39,7 +41,9 @@ optional = [
 "events" = "Listen for file-saved events to refresh the workspace CFC component index and explorer view."
 "project.write" = "Reserved for future CFML refactoring and scaffolding actions."
 "process:clif" = "Optional external clif language server and debugger integration when clif is installed."
-"process:box" = "Run box cfformat to format CFML on demand and on save (Settings › Code Style › Formatter, and Reformat Code)."
+"process:box" = "Run box cfformat to format CFML on demand and on save (Settings › Code Style › Formatter, and Reformat Code), and box cflint to lint CFML when the CFLint JAR is unavailable."
+"process:java" = "Run the CFLint JAR directly to lint saved CFML files in about 2 seconds; without it CFLint runs through box cflint (about 10 seconds)."
+"fs.read:~/.CommandBox" = "Find the CFLint JAR CommandBox installed under ~/.CommandBox for fast linting; without it set the JAR path in Settings › CFML › Linting, or lint through box cflint."
 
 [[contributes.languages]]
 path = "languages/cfml.toml"
@@ -131,6 +135,12 @@ title = "CFML: Generate DocBlock Comment"
 category = "CFML"
 when = "editorLang == cfml || editorLang == cfs"
 
+[[contributes.commands]]
+id = "run-cflint-now"
+title = "CFML: Run CFLint on Current File"
+category = "CFML"
+when = "editorLang == cfml || editorLang == cfs"
+
 [[contributes.menus]]
 menu = "tools"
 command = "reindex-workspace"
@@ -142,6 +152,11 @@ command = "generate-code-map"
 [[contributes.menus]]
 menu = "tools"
 command = "show-code-map-stats"
+
+[[contributes.menus]]
+menu = "tools"
+command = "run-cflint-now"
+when = "editorLang == cfml || editorLang == cfs"
 
 [[contributes.menus]]
 menu = "editor.context"
@@ -192,6 +207,12 @@ when = "editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
+menu = "editor.context"
+command = "run-cflint-now"
+when = "editorLang == cfml || editorLang == cfs"
+submenu = "CFML"
+
+[[contributes.menus]]
 menu = "projectView.context"
 command = "copy-package"
 submenu = "CFML"
@@ -235,6 +256,14 @@ actions = [
 id = "editor"
 title = "Editor & Completion"
 schema = "settings/editor.schema.json"
+
+[[contributes.settings.pages]]
+id = "lint"
+title = "Linting (CFLint)"
+schema = "settings/lint.schema.json"
+actions = [
+    { title = "Run CFLint on Current File", command = "run-cflint-now" },
+]
 
 [[contributes.views]]
 id = "cfml-explorer"
