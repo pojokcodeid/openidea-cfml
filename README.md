@@ -1,7 +1,5 @@
 # OpenIDEA CFML Plugin (`cfmleditor.cfml`)
 
-Standalone [OpenIDEA](https://openidea.sh) WebAssembly component plugin (`wasm32-wasip2`, OpenIDEA Plugin API `^1.22`, built against `v0.1.60`) converting the VS Code [`cfmleditor/cfmleditor`](https://github.com/cfmleditor/cfmleditor) extension for OpenIDEA, modeled after [`xirf/openidea-flutter`](https://github.com/xirf/openidea-flutter).
-
 ## Features
 
 - **Languages (`cfml` & `cfs`)**: Registers `.cfml`, `.cfm`, `.cfc` (`cfml`) and `.cfs` (`cfs`) with comment rules, indentation, scratch templates, file icons, and optional [`clif`](https://github.com/cfmleditor/clif) LSP + DAP integration.
@@ -82,7 +80,7 @@ The first install shows a consent dialog listing every permission — accept it.
 
 Later, when a new optional capability is added (as with `process:box` for the formatter), grant it by hand:
 
-1. **Settings → Plugins** and switch to the **Installed** tab (the *Marketplace* tab is shown first).
+1. **Settings → Plugins** and switch to the **Installed** tab (the _Marketplace_ tab is shown first).
 2. Click **CFML** in the list — the details pane opens on the right.
 3. Scroll to the **Permissions** section and check **`process:box`**.
 4. On the same row click **Choose executable…** and select your `box` binary, for example `/Users/you/Office/dataon_code/box`.
@@ -114,7 +112,7 @@ browse every template. The same 32 are listed under **Settings → Editor → Li
 
 **Known issue** — [l0ng-ai/openidea#10917](https://github.com/l0ng-ai/openidea/issues/10917): snippets contributed by a plugin are not registered while Settings opens in a separate window. If no CFML snippets show up:
 
-1. **Settings → Appearance & Behavior → Appearance** → turn **off** *Open Settings in a separate window* (Settings then opens as a dialog in the project window).
+1. **Settings → Appearance & Behavior → Appearance** → turn **off** _Open Settings in a separate window_ (Settings then opens as a dialog in the project window).
 2. Close and reopen Settings — the snippets are registered on the next load.
 
 Press **⌃Space** in a `.cfc`/`.cfm` to check; **⌘J** inserts a live template by name.
@@ -148,16 +146,16 @@ box cfformat run path/to/Component.cfc
 #### Enable it (four steps)
 
 1. **Grant `process:box` and choose the `box` executable** — [Setup Guide §2](#2-grant-permissions).
-2. **Settings → Editor → Code Style → Formatter** (the *Formatter* tab, not *General*) — set *CFML* and *CFScript* to `cfmleditor.cfml`. The **Plugin Formatters** section only appears once an enabled plugin contributes a formatter, so restart OpenIDEA first if it is missing.
-3. **Run it**: *Reformat Code* from the **Code** menu (⌘⌥L), or Find Action (⌘⇧A) → “Reformat Code”.
+2. **Settings → Editor → Code Style → Formatter** (the _Formatter_ tab, not _General_) — set _CFML_ and _CFScript_ to `cfmleditor.cfml`. The **Plugin Formatters** section only appears once an enabled plugin contributes a formatter, so restart OpenIDEA first if it is missing.
+3. **Run it**: _Reformat Code_ from the **Code** menu (⌘⌥L), or Find Action (⌘⇧A) → “Reformat Code”.
 4. **Optionally on every save**: **Settings → Tools → Actions on Save** → turn on **Reformat code** (the `editor.formatOnSave` setting, off by default).
 
-#### Settings (Settings → CFML → Editor & Completion → *Formatting*)
+#### Settings (Settings → CFML → Editor & Completion → _Formatting_)
 
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| **Format CFML with cfformat** (`cfformatEnabled`) | on | Master switch for the formatter. |
-| **cfformat settings file** (`cfformatConfig`) | empty | Absolute path (or `~/…`) to a `.cfformat.json`. When empty, the nearest `.cfformat.json` walking **up from the formatted file's folder** is used; with none found, cfformat's own defaults apply. |
+| Setting                                           | Default | Meaning                                                                                                                                                                                           |
+| ------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Format CFML with cfformat** (`cfformatEnabled`) | on      | Master switch for the formatter.                                                                                                                                                                  |
+| **cfformat settings file** (`cfformatConfig`)     | empty   | Absolute path (or `~/…`) to a `.cfformat.json`. When empty, the nearest `.cfformat.json` walking **up from the formatted file's folder** is used; with none found, cfformat's own defaults apply. |
 
 #### What actually happens
 
@@ -184,8 +182,8 @@ box install commandbox-cflint   # installs CFLint and its JAR under ~/.CommandBo
 java -version                   # a real JDK (Temurin, OpenJDK, …)
 ```
 
-The JDK matters only for the fast route: on macOS `/usr/bin/java` is a stub that prints *Unable to locate a
-Java Runtime* unless a JDK is installed where it looks, and CFLint then runs through `box cflint` instead.
+The JDK matters only for the fast route: on macOS `/usr/bin/java` is a stub that prints _Unable to locate a
+Java Runtime_ unless a JDK is installed where it looks, and CFLint then runs through `box cflint` instead.
 
 #### Configure it (five steps)
 
@@ -199,7 +197,7 @@ Java Runtime* unless a JDK is installed where it looks, and CFLint then runs thr
    the formatter ([§2](#2-grant-permissions)).
 4. **Open a `.cfm` or `.cfc` file and save** (⌘S). Squiggles and Problems view entries appear a couple of
    seconds later through the JAR, or about 10 s later through `box cflint`.
-5. **Check the wiring** with *CFML: Run CFLint on Current File* — **Tools** menu, editor right-click →
+5. **Check the wiring** with _CFML: Run CFLint on Current File_ — **Tools** menu, editor right-click →
    **CFML** submenu, or Find Action (⌘⇧A). The notification names the route used:
    `… (CFLint JAR)` for the fast path, `… (box cflint)` when it had to degrade.
 
@@ -209,28 +207,28 @@ file is acceptable.
 
 #### Permissions (Settings → Plugins → CFML → Permissions)
 
-| Permission | Needed for | Without it |
-| --- | --- | --- |
-| `process:java` | Running the CFLint JAR directly (**~2 s** a file). | Falls back to `box cflint` (**~10 s** a file). |
-| `fs.read:~/.CommandBox` | Finding the JAR CommandBox installed. | Set **CFLint JAR path** instead, or fall back to `box cflint`. |
-| `process:box` | The `box cflint` fallback (shared with the formatter, [§5](#5-formatting-with-cfformat)). | No linting at all. |
+| Permission              | Needed for                                                                                | Without it                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `process:java`          | Running the CFLint JAR directly (**~2 s** a file).                                        | Falls back to `box cflint` (**~10 s** a file).                 |
+| `fs.read:~/.CommandBox` | Finding the JAR CommandBox installed.                                                     | Set **CFLint JAR path** instead, or fall back to `box cflint`. |
+| `process:box`           | The `box cflint` fallback (shared with the formatter, [§5](#5-formatting-with-cfformat)). | No linting at all.                                             |
 
 The first two are optional — CFLint keeps working without them, and a notification explains the slower route
 once per session.
 
 #### Settings (Settings → CFML → Linting (CFLint))
 
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| **Lint CFML with CFLint** (`cflintEnabled`) | on | Master switch; turning it off clears the published problems. |
-| **CFLint JAR path** (`cflintJar`) | empty | Explicit path to `CFLint-…-all.jar`. Empty means "use the JAR under `~/.CommandBox`". |
+| Setting                                     | Default | Meaning                                                                               |
+| ------------------------------------------- | ------- | ------------------------------------------------------------------------------------- |
+| **Lint CFML with CFLint** (`cflintEnabled`) | on      | Master switch; turning it off clears the published problems.                          |
+| **CFLint JAR path** (`cflintJar`)           | empty   | Explicit path to `CFLint-…-all.jar`. Empty means "use the JAR under `~/.CommandBox`". |
 
 #### What actually happens
 
 - On every save of a `.cfm` or `.cfc` file: `java -jar <CFLint> -json -stdout -file <path>` first,
   else `box cflint pattern=<path relative to the project root> reportLevel=ERROR`.
 - **`.cfml` and `.cfs` files are skipped** — CFLint 1.5.0 only reads `.cfm` and `.cfc` (a `.cfml` file comes
-  back as *0 files scanned*, with or without `-extensions`), so there is nothing to publish for them.
+  back as _0 files scanned_, with or without `-extensions`), so there is nothing to publish for them.
 - Only `ERROR` issues are published; CFLint's `WARNING` and `INFO` issues are dropped, and each problem is a
   one-character range at the reported line and column.
 - The run happens inside a host task ("Linting CFML" in the status bar, 60 s budget), so a slow file cannot
@@ -239,32 +237,32 @@ once per session.
 
 #### Suppressions (identical to the Neovim config)
 
-| How | Effect |
-| --- | --- |
-| `// CFLINT-DISABLE` on the line or the line above it | hides every issue on that line |
-| `// CFLINT-DISABLE MISSING_VAR` | hides just that rule on that line |
+| How                                                            | Effect                                        |
+| -------------------------------------------------------------- | --------------------------------------------- |
+| `// CFLINT-DISABLE` on the line or the line above it           | hides every issue on that line                |
+| `// CFLINT-DISABLE MISSING_VAR`                                | hides just that rule on that line             |
 | `/** * @cflint-ignore MISSING_VAR */` in a function's DocBlock | hides the rule anywhere in that function body |
-| `.cflintrc` → `{ "excludes": [ { "name": "MISSING_VAR" } ] }` | hides the rule project-wide |
+| `.cflintrc` → `{ "excludes": [ { "name": "MISSING_VAR" } ] }`  | hides the rule project-wide                   |
 
 `.cflintrc` is read from the file's folder upward to the project root — CFLint itself only applies it to
 folder scans, so the plugin applies the `excludes` list to single-file runs.
 
 ### 7. Troubleshooting
 
-| Symptom | Cause | Fix |
-| --- | --- | --- |
-| Hint: *“CFML formatting needs the process:box permission…”* | `process:box` was declined or never granted. | Settings → Plugins → CFML → Permissions → check `process:box` ([§2](#2-grant-permissions)). |
-| Hint: *“box (CommandBox) was not found…”* | The executable is not on the app's `PATH`, or was never chosen. | Install CommandBox, then **Choose executable…** in the same permission row. |
-| Hint: *“box cfformat: Unable to parse …”* | The file has a CFML syntax error cfformat cannot recover from. | Fix the file; the buffer is left untouched. |
-| No CFML snippets in completion | [Issue #10917](https://github.com/l0ng-ai/openidea/issues/10917): Settings in a separate window skips plugin snippets. | Settings → Appearance & Behavior → Appearance → *Open Settings in a separate window* **off**, reopen Settings ([§3](#3-snippets--live-templates)). |
-| No *Plugin Formatters* entry for CFML | The host still reads the old manifest. | Replace the files and delete `.package-hash` ([§1](#1-install-the-plugin)), then restart. |
-| Reformat Code does nothing and shows nothing | `process:box` was declined, or `box` was never chosen — the host swallows it into “no formatter”. | Settings → Plugins → CFML → Permissions → check `process:box` **and** pick the executable ([§2](#2-grant-permissions)). |
-| No CFLint problems, and a notification says linting runs through `box cflint` | `process:java` / `fs.read:~/.CommandBox` were not granted, or `java` is the macOS `/usr/bin/java` stub. | Settings → Plugins → CFML → Permissions → check both and **Choose executable…** a real JDK ([§6](#6-linting-with-cflint)). |
-| Notification: *“CFLint could not run: …”* | Neither route could start: the JAR is missing and `box` is unavailable or ungranted. | `box install commandbox-cflint`, then grant `process:box` and pick the executable ([§2](#2-grant-permissions)). |
-| A problem you expect is not shown | It is suppressed — a `CFLINT-DISABLE` comment, an `@cflint-ignore` DocBlock, an `excludes` entry in `.cflintrc`, or the issue is only a `WARNING`. | Remove the suppression, or run *CFML: Run CFLint on Current File* to see the count ([§6](#6-linting-with-cflint)). |
-| Nothing is ever linted in a `.cfml` / `.cfs` file | CFLint 1.5.0 reads `.cfm` and `.cfc` only. | Lint the same content in its `.cfm`/`.cfc` form ([§6](#6-linting-with-cflint)). |
-| *CFML: Run CFLint on Current File* is greyed out | No `.cfm`/`.cfc` tab is focused, or the installed manifest is an older copy whose `when` gate never matches. | Focus a CFML editor tab; if it stays grey, replace the plugin files and delete `.package-hash` ([§1](#1-install-the-plugin)), then restart. |
-| Colour of SQL identifiers is wrong | Another theme overrides the `--syn-*` variables. | Pick the theme under Settings → Appearance & Behavior → Appearance; the plugin reads its colours only. |
+| Symptom                                                                       | Cause                                                                                                                                              | Fix                                                                                                                                                |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hint: _“CFML formatting needs the process:box permission…”_                   | `process:box` was declined or never granted.                                                                                                       | Settings → Plugins → CFML → Permissions → check `process:box` ([§2](#2-grant-permissions)).                                                        |
+| Hint: _“box (CommandBox) was not found…”_                                     | The executable is not on the app's `PATH`, or was never chosen.                                                                                    | Install CommandBox, then **Choose executable…** in the same permission row.                                                                        |
+| Hint: _“box cfformat: Unable to parse …”_                                     | The file has a CFML syntax error cfformat cannot recover from.                                                                                     | Fix the file; the buffer is left untouched.                                                                                                        |
+| No CFML snippets in completion                                                | [Issue #10917](https://github.com/l0ng-ai/openidea/issues/10917): Settings in a separate window skips plugin snippets.                             | Settings → Appearance & Behavior → Appearance → _Open Settings in a separate window_ **off**, reopen Settings ([§3](#3-snippets--live-templates)). |
+| No _Plugin Formatters_ entry for CFML                                         | The host still reads the old manifest.                                                                                                             | Replace the files and delete `.package-hash` ([§1](#1-install-the-plugin)), then restart.                                                          |
+| Reformat Code does nothing and shows nothing                                  | `process:box` was declined, or `box` was never chosen — the host swallows it into “no formatter”.                                                  | Settings → Plugins → CFML → Permissions → check `process:box` **and** pick the executable ([§2](#2-grant-permissions)).                            |
+| No CFLint problems, and a notification says linting runs through `box cflint` | `process:java` / `fs.read:~/.CommandBox` were not granted, or `java` is the macOS `/usr/bin/java` stub.                                            | Settings → Plugins → CFML → Permissions → check both and **Choose executable…** a real JDK ([§6](#6-linting-with-cflint)).                         |
+| Notification: _“CFLint could not run: …”_                                     | Neither route could start: the JAR is missing and `box` is unavailable or ungranted.                                                               | `box install commandbox-cflint`, then grant `process:box` and pick the executable ([§2](#2-grant-permissions)).                                    |
+| A problem you expect is not shown                                             | It is suppressed — a `CFLINT-DISABLE` comment, an `@cflint-ignore` DocBlock, an `excludes` entry in `.cflintrc`, or the issue is only a `WARNING`. | Remove the suppression, or run _CFML: Run CFLint on Current File_ to see the count ([§6](#6-linting-with-cflint)).                                 |
+| Nothing is ever linted in a `.cfml` / `.cfs` file                             | CFLint 1.5.0 reads `.cfm` and `.cfc` only.                                                                                                         | Lint the same content in its `.cfm`/`.cfc` form ([§6](#6-linting-with-cflint)).                                                                    |
+| _CFML: Run CFLint on Current File_ is greyed out                              | No `.cfm`/`.cfc` tab is focused, or the installed manifest is an older copy whose `when` gate never matches.                                       | Focus a CFML editor tab; if it stays grey, replace the plugin files and delete `.package-hash` ([§1](#1-install-the-plugin)), then restart.        |
+| Colour of SQL identifiers is wrong                                            | Another theme overrides the `--syn-*` variables.                                                                                                   | Pick the theme under Settings → Appearance & Behavior → Appearance; the plugin reads its colours only.                                             |
 
 ---
 
