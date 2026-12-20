@@ -1,4 +1,5 @@
 /target
 plugins/cfml/dist/*.wasm
 plugins/cfml/*.oiplugin
+*.key
 .DS_Store
