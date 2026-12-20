@@ -1,11 +1,11 @@
 id = "cfmleditor.cfml"
 name = "CFML"
 version = "0.1.0"
-description = "CFML and CFScript language support converted from cfmleditor: syntax highlighting, outline, folding, SQL/JS/CSS injections, embedded CFDocs hover/completion/signature help, parameter inlay hints, CFC workspace indexing, snippets, file templates, and optional clif LSP/DAP integration."
+description = "CFML and CFScript language support converted from cfmleditor: syntax highlighting, outline, folding, SQL/JS/CSS injections, embedded CFDocs hover/completion/signature help, parameter inlay hints, CFC workspace indexing, snippets, file templates, box cfformat formatting, CFLint diagnostics on save, and optional clif LSP/DAP integration."
 authors = ["cfmleditor contributors", "openidea-cfml"]
 homepage = "https://github.com/pojokcodeid/openidea-cfml"
 license = "MIT"
-change-notes = "0.1.0 — Initial conversion of cfmleditor for OpenIDEA: CFML & CFScript language definitions, 972 embedded CFDocs tags/functions, syntax/outline/folding/injections, completion, hover, signature help, inlay hints, go-to-definition, document indexer, explorer tool window, snippets, templates, and MCP tools."
+change-notes = "0.1.0 — Initial release of the cfmleditor conversion for OpenIDEA: CFML & CFScript language definitions, 972 embedded CFDocs tags/functions, syntax/outline/folding, SQL/JS/CSS injections and SQL string colouring, completion, hover, signature help, inlay hints, go-to-definition, document indexer, explorer tool window, snippets, templates, MCP tools, box cfformat formatting (Reformat Code and format-on-save), and CFLint diagnostics on save honouring CFLINT-DISABLE comments, @cflint-ignore DocBlocks and .cflintrc excludes."
 categories = ["languages", "frameworks", "tools"]
 icon = "icons/cfml.svg"
 icon-dark = "icons/cfml_dark.svg"
