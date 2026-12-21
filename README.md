@@ -266,6 +266,10 @@ folder scans, so the plugin applies the `excludes` list to single-file runs.
 
 ---
 
+## Tutorial Config
+
+https://youtu.be/Eelx_BRKd9I
+
 ## Development: Build, Test & Link
 
 ```sh
