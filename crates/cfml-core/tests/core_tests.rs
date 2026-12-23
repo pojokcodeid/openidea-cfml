@@ -45,7 +45,7 @@ fn lexes_template_with_sql_js_css_injections_and_cfscript() {
         .iter()
         .all(|t| src.is_char_boundary(t.range.start) && src.is_char_boundary(t.range.end)));
 
-    let inj = build_injections(&l);
+    let inj = build_injections(src, &l);
     let langs: Vec<_> = inj.iter().map(|i| i.language).collect();
     assert!(langs.contains(&"sql"));
     assert!(langs.contains(&"css"));
@@ -80,7 +80,7 @@ fn lexes_query_execute_sql_injection_in_script_mode() {
     let l = lex(src, false);
     assert!(l.is_script_file, "component body must lex as CFScript");
 
-    let inj = build_injections(&l);
+    let inj = build_injections(src, &l);
     let sql: Vec<_> = inj.iter().filter(|i| i.language == "sql").collect();
     assert_eq!(sql.len(), 1, "expected exactly one sql injection, got {inj:?}");
     let body = &src[sql[0].start..sql[0].end];
@@ -120,7 +120,7 @@ fn lexes_query_execute_positional_sql_and_ignores_plain_strings() {
 }
 "#;
     let l = lex(src, false);
-    let inj = build_injections(&l);
+    let inj = build_injections(src, &l);
     assert_eq!(inj.len(), 1, "only the queryExecute argument is sql: {inj:?}");
     assert_eq!(inj[0].language, "sql");
     assert_eq!(&src[inj[0].start..inj[0].end], "SELECT id, name FROM users WHERE active = 1");
@@ -297,7 +297,7 @@ fn sql_held_in_a_string_variable_is_injected_and_coloured() {
 }
 "#;
     let l = lex(src, false);
-    let inj = build_injections(&l);
+    let inj = build_injections(src, &l);
     let sql: Vec<_> = inj.iter().filter(|i| i.language == "sql").collect();
     assert_eq!(sql.len(), 1, "the string variable must be one sql region: {inj:?}");
     let body = &src[sql[0].start..sql[0].end];
@@ -346,7 +346,7 @@ fn sql_string_variable_keeps_quotes_inside_hash_interpolation() {
 }
 "##;
     let l = lex(src, false);
-    let inj = build_injections(&l);
+    let inj = build_injections(src, &l);
     let sql: Vec<_> = inj.iter().filter(|i| i.language == "sql").collect();
     assert_eq!(sql.len(), 1, "one region for the whole string: {inj:?}");
     let body = &src[sql[0].start..sql[0].end];
@@ -388,7 +388,7 @@ fn a_plain_string_is_never_injected_as_sql() {
 }
 "#;
     let l = lex(src, false);
-    let inj = build_injections(&l);
+    let inj = build_injections(src, &l);
     assert!(
         inj.is_empty(),
         "no string here is a query, got {inj:?}: {src}"
@@ -423,7 +423,7 @@ fn sql_in_a_string_variable_is_detected_regardless_of_case() {
 }
 "#;
     let l = lex(src, false);
-    let inj = build_injections(&l);
+    let inj = build_injections(src, &l);
     let sql: Vec<_> = inj.iter().filter(|i| i.language == "sql").collect();
     assert_eq!(sql.len(), 2, "both strings are queries: {inj:?}");
     assert_eq!(cat_after(&l, src, "id", "select "), Some(TokenCategory::Variable));
@@ -789,7 +789,7 @@ fn sql_fragments_parked_in_string_variables_are_injected() {
 }
 "#;
     let l = lex(src, false);
-    let inj = build_injections(&l);
+    let inj = build_injections(src, &l);
     let sql: Vec<_> = inj.iter().filter(|i| i.language == "sql").collect();
     assert_eq!(sql.len(), 6, "every fragment is a query: {inj:?}");
     // The fragments get their identifiers coloured too, not just their keywords.
@@ -814,7 +814,7 @@ fn prose_that_starts_with_a_fragment_word_is_not_sql() {
 }
 "#;
     let l = lex(src, false);
-    let inj = build_injections(&l);
+    let inj = build_injections(src, &l);
     assert!(
         inj.is_empty(),
         "none of these is a query, got {inj:?}: {src}"
@@ -956,6 +956,158 @@ fn a_custom_tag_pattern_can_exempt_a_documented_tag() {
     assert!(diagnostics_with_options(src, &l, CfmlEngine::All, &opts).is_empty());
 }
 
+/// Crude delimiter tally — the sources below keep brackets out of their strings and comments.
+fn assert_delimiters_balance(segment: &str) {
+    let (mut paren, mut bracket, mut brace) = (0i64, 0i64, 0i64);
+    for c in segment.chars() {
+        match c {
+            '(' => paren += 1,
+            ')' => paren -= 1,
+            '[' => bracket += 1,
+            ']' => bracket -= 1,
+            '{' => brace += 1,
+            '}' => brace -= 1,
+            _ => {}
+        }
+        assert!(
+            paren >= 0 && bracket >= 0 && brace >= 0,
+            "a delimiter closed before anything opened it: {segment:?}"
+        );
+    }
+    assert_eq!(
+        (paren, bracket, brace),
+        (0, 0, 0),
+        "a delimiter left open: {segment:?}"
+    );
+}
+
+#[test]
+fn javascript_injections_are_only_emitted_as_complete_units() {
+    // The host mints a masked `.openidea-injected-<n>.js` document per range and parses it on its
+    // own: a raw `<cfset …>` comes back as a JSX parse error, and a range cut through an open
+    // brace comes back as an unexpected end of input.
+    let inside = "<script>\nfunction a() {\n<cfset x=1>\n  b();\n}\n</script>\n";
+    let l = lex(inside, false);
+    let js: Vec<_> = build_injections(inside, &l)
+        .into_iter()
+        .filter(|i| i.language == "javascript")
+        .collect();
+    // `{` and `}` straddle the dropped line, so only the balanced remainder qualifies.
+    assert_eq!(js.len(), 1, "injections: {js:?}");
+    let kept = &inside[js[0].start..js[0].end];
+    assert!(kept.contains("b();"), "{kept:?}");
+    assert!(!kept.contains("function a()"), "{kept:?}");
+    assert_delimiters_balance(kept);
+
+    // A CFML tag between two whole functions costs nothing — both sides stay parseable.
+    let between = "<script>\nfunction a() { x(); }\n<cfset y=1>\nfunction b() { z(); }\n</script>\n";
+    let l2 = lex(between, false);
+    let js2: Vec<_> = build_injections(between, &l2)
+        .into_iter()
+        .filter(|i| i.language == "javascript")
+        .collect();
+    assert_eq!(js2.len(), 2, "injections: {js2:?}");
+    assert!(between[js2[0].start..js2[0].end].contains("function a()"), "{js2:?}");
+    assert!(between[js2[1].start..js2[1].end].contains("function b()"), "{js2:?}");
+
+    // A block without a single CFML tag is passed through untouched, and SQL is never split.
+    let plain = "<script>\nvar x = 1;\n</script>\n<cfquery>select 1</cfquery>\n";
+    let l3 = lex(plain, false);
+    let plain_inj = build_injections(plain, &l3);
+    assert_eq!(plain_inj.len(), 2, "injections: {plain_inj:?}");
+    assert_eq!(plain_inj[0].language, "javascript");
+    assert_eq!(plain_inj[1].language, "sql");
+
+    // A CFML tag on the very first/last line trims rather than producing empty ranges.
+    let edge = "<script>\n<cfset a=1>\nvar x = 1;\n<cfset b=2>\n</script>\n";
+    let l4 = lex(edge, false);
+    let edge_inj = build_injections(edge, &l4);
+    assert_eq!(edge_inj.len(), 1, "injections: {edge_inj:?}");
+    assert!(edge[edge_inj[0].start..edge_inj[0].end].contains("var x = 1;"));
+}
+
+#[test]
+fn a_script_body_cut_by_cfml_only_yields_complete_javascript_pieces() {
+    // The layout of BahanFromSF5/aktuaria/index.cfm, CRLF line endings and all: the `<cfset …>`
+    // lines sit *inside* two of the three function bodies, so neither of those functions can
+    // become a document of its own, while the CFML-free one and both one-line calls can. The
+    // real file's segments were additionally checked with `node --check`.
+    let src = r#"    <script>
+		function doShow(sender)
+		{
+			if (sender.value == 5 || sender.value == 6)
+			{
+				document.getElementById("idAward").style.display = "";
+			} else document.getElementById("idAward").style.display = "none";
+		}
+
+		function doProcess(sender)
+		{
+			var blUserConfimation = confirm("Proses data?");
+			if (blUserConfimation == true)
+			{
+				<cfset vartemplate="popup.cfm">
+				<cfset varquerystring="?FID=HR9988&menu=1">
+				JavaScript:ON_Submit('#Application.stApp.Web_Path[VST_IDX]#/#varTemplate#&task=print','Print')
+			}
+		}
+
+		function doPreview(sender, option)
+		{
+			<cfset vartemplate="popup.cfm">
+			<cfset varquerystring="?FID=HR9988&menu=1">
+			JavaScript:ON_Submit('#Application.stApp.Web_Path[VST_IDX]#/#varTemplate#&type='+option,'Print')
+		}
+	</script>
+"#
+    .replace('\n', "\r\n");
+
+    let l = lex(&src, false);
+    let js: Vec<_> = build_injections(&src, &l)
+        .into_iter()
+        .filter(|i| i.language == "javascript")
+        .collect();
+    assert_eq!(js.len(), 3, "injections: {js:?}");
+    for seg in &js {
+        let text = &src[seg.start..seg.end];
+        assert!(!text.to_ascii_lowercase().contains("<cf"), "CFML leaked: {text:?}");
+        assert!(!text.contains("</script>"), "markup leaked: {text:?}");
+        assert_delimiters_balance(text);
+    }
+    // The CFML-free function survives whole; the two cut in half do not.
+    assert!(src[js[0].start..js[0].end].contains("function doShow"), "{js:?}");
+    assert!(!src[js[0].start..js[0].end].contains("doProcess"), "{js:?}");
+    assert!(src[js[1].start..js[1].end].contains("task=print"), "{js:?}");
+    assert!(src[js[2].start..js[2].end].contains("+option"), "{js:?}");
+}
+
+/// Runs against a file only present on the machine the plugin is developed on.
+#[test]
+#[ignore = "reads a local fixture outside the repository"]
+fn local_index_cfm_is_structurally_clean() {
+    let path = "/Users/asepkomarudin/Office/dataon_code/sf7/Danone/BahanFromSF5/aktuaria/index.cfm";
+    let src = std::fs::read_to_string(path).expect("fixture");
+    let l = lex(&src, false);
+
+    let opts = DiagnosticOptions::default();
+    let offenders: Vec<_> = diagnostics_with_options(&src, &l, CfmlEngine::All, &opts)
+        .into_iter()
+        .filter(|d| matches!(d.code, "cfml-unclosed-tag" | "cfml-unexpected-close-tag"))
+        .collect();
+    assert!(offenders.is_empty(), "{offenders:?}");
+
+    let js: Vec<_> = build_injections(&src, &l)
+        .into_iter()
+        .filter(|i| i.language == "javascript")
+        .collect();
+    assert_eq!(js.len(), 3, "injections: {js:?}");
+    for seg in &js {
+        let text = &src[seg.start..seg.end];
+        assert!(!text.to_ascii_lowercase().contains("<cf"), "CFML leaked: {text:?}");
+        assert!(!text.contains("</script>"), "markup leaked: {text:?}");
+        assert_delimiters_balance(text);
+    }
+}
 
 #[test]
 fn a_cfif_written_inside_an_attribute_list_still_finds_its_end_tag() {

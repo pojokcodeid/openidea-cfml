@@ -97,7 +97,7 @@ impl Injections for crate::CfmlPlugin {
     fn injections(&mut self, doc: &LfDoc) -> Vec<Injection> {
         let lines = LineIndex::new(&doc.text);
         let (lex_res, _) = self.scan(&doc.path, &doc.language, doc.version, &doc.text);
-        build_injections(lex_res)
+        build_injections(&doc.text, lex_res)
             .into_iter()
             .take(1000)
             .map(|inj| {

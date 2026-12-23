@@ -4,7 +4,7 @@
 
 use crate::LineIndex;
 use crate::catalog::HTML_VOID_TAGS;
-use crate::lexer::{LexResult, TokenCategory};
+use crate::lexer::{EmbeddedLang, LexResult, TokenCategory, is_cf_tag_start};
 use crate::parser::{ComponentKind, ParsedFile};
 use std::ops::Range;
 
@@ -260,18 +260,246 @@ pub fn build_folds(text: &str, lex: &LexResult) -> Vec<FoldEntry> {
 }
 
 /// Produces non-overlapping embedded language ranges (`sql`, `javascript`, `css`).
-pub fn build_injections(lex: &LexResult) -> Vec<InjectionEntry> {
+///
+/// The host turns every range into a masked sibling document (`.file.cfm.openidea-injected-<n>.js`)
+/// that a language server parses on its own, so a JavaScript range has to be a complete unit: it
+/// may not cover a line carrying a CFML tag (raw `<cfset …>` surfaces as a JSX parse error) and it
+/// may not stop with a brace, bracket or parenthesis still open (that surfaces as an unexpected
+/// end of input). Such lines are therefore left out and the remainder is only emitted as
+/// self-contained pieces.
+pub fn build_injections(text: &str, lex: &LexResult) -> Vec<InjectionEntry> {
     let mut out = Vec::new();
     let mut last_end = 0usize;
     for r in &lex.embedded_regions {
         if r.start >= last_end && r.end > r.start {
             last_end = r.end;
-            out.push(InjectionEntry {
-                start: r.start,
-                end: r.end,
-                language: r.language.as_str(),
-            });
+            if r.language == EmbeddedLang::JavaScript {
+                out.extend(javascript_ranges_around_cfml(text, r.start, r.end));
+            } else {
+                out.push(InjectionEntry {
+                    start: r.start,
+                    end: r.end,
+                    language: r.language.as_str(),
+                });
+            }
         }
     }
     out
+}
+
+/// Splits one `<script>` body into ranges that are safe to hand to a language server on their own.
+///
+/// Cutting only at the CFML lines is not enough: `<cfset …>` routinely sits *inside* a function
+/// body, so the text on either side of it is left with an unopened `}` or an unclosed `{`. Those
+/// pieces are dropped instead, and a piece that still holds an open block is cut again at the point
+/// where its delimiters balance. A body without a single CFML tag is passed through untouched, so
+/// ordinary JavaScript blocks keep behaving exactly as before.
+fn javascript_ranges_around_cfml(text: &str, start: usize, end: usize) -> Vec<InjectionEntry> {
+    let bytes = text.as_bytes();
+    // `(line start, line end, carries a CFML tag)`; the line end excludes the newline.
+    let mut lines = Vec::new();
+    let mut i = start;
+    while i < end {
+        let mut j = i;
+        while j < end && bytes[j] != b'\n' {
+            j += 1;
+        }
+        lines.push((i, j, line_has_cfml_tag(&text[i..j])));
+        i = j + 1;
+    }
+    if !lines.iter().any(|&(_, _, cfml)| cfml) {
+        return vec![InjectionEntry {
+            start,
+            end,
+            language: "javascript",
+        }];
+    }
+
+    let mut out = Vec::new();
+    let mut scan = JsScan::Code;
+    let mut depth = Depth::default();
+    let mut opened = false;
+    let mut chunk_has_code = false;
+    let mut chunk_start = start;
+    for (n, &(line_start, line_end, cfml)) in lines.iter().enumerate() {
+        // Where the next piece would begin, were this line left out.
+        let next_start = lines.get(n + 1).map_or(end, |&(s, _, _)| s);
+
+        // Where the piece ends and the depth it has to settle at, or `None` to keep collecting.
+        let settled = if cfml {
+            Some((line_start, depth))
+        } else {
+            let before = depth;
+            if scan_javascript_line(&text[line_start..line_end], &mut scan, &mut depth) {
+                // Something closed a delimiter nothing had opened: the line belongs to a block
+                // this piece never saw, so it cannot be spliced into it either.
+                Some((line_start, before))
+            } else {
+                if !depth.is_zero() {
+                    opened = true;
+                }
+                chunk_has_code |= has_code(&text[line_start..line_end]);
+                // A block just closed: a natural place to end the piece.
+                (depth.is_zero() && opened).then_some((line_end, depth))
+            }
+        };
+
+        let Some((piece_end, piece_depth)) = settled else {
+            continue;
+        };
+        push_range(&mut out, chunk_start, piece_end, piece_depth, chunk_has_code);
+        depth = Depth::default();
+        opened = false;
+        chunk_has_code = false;
+        chunk_start = next_start;
+    }
+    push_range(&mut out, chunk_start, end, depth, chunk_has_code);
+    out
+}
+
+/// Emits `from..to` when it is a whole piece of JavaScript rather than a fragment of one.
+fn push_range(
+    out: &mut Vec<InjectionEntry>,
+    from: usize,
+    to: usize,
+    depth: Depth,
+    has_code: bool,
+) {
+    if from < to && has_code && depth.is_zero() {
+        out.push(InjectionEntry {
+            start: from,
+            end: to,
+            language: "javascript",
+        });
+    }
+}
+
+/// Delimiter depth of the piece being assembled. The injected document stands alone, so every
+/// counter has to be back at zero for the piece to be parseable.
+#[derive(Clone, Copy, Default)]
+struct Depth {
+    paren: i64,
+    bracket: i64,
+    brace: i64,
+}
+
+impl Depth {
+    fn is_zero(self) -> bool {
+        self.paren == 0 && self.bracket == 0 && self.brace == 0
+    }
+}
+
+/// Where a scan over the lines of a `<script>` body stands when the next line starts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JsScan {
+    Code,
+    LineComment,
+    BlockComment,
+    Quoted(u8),
+    Template,
+}
+
+/// Consumes one line of JavaScript, continuing `state`. Returns whether the line closed a
+/// delimiter that nothing in the current piece had opened.
+fn scan_javascript_line(line: &str, state: &mut JsScan, depth: &mut Depth) -> bool {
+    let b = line.as_bytes();
+    let mut i = 0;
+    let mut stray = false;
+    while i < b.len() {
+        match *state {
+            JsScan::LineComment => break,
+            JsScan::BlockComment => {
+                if b[i..].starts_with(b"*/") {
+                    *state = JsScan::Code;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            JsScan::Quoted(q) => {
+                if b[i] == b'\\' {
+                    i += 2;
+                } else if b[i] == q {
+                    *state = JsScan::Code;
+                    i += 1;
+                } else {
+                    i += 1;
+                }
+            }
+            JsScan::Template => {
+                if b[i] == b'\\' {
+                    i += 2;
+                } else if b[i] == b'`' {
+                    *state = JsScan::Code;
+                    i += 1;
+                } else {
+                    // `${ … }` stays opaque: its braces balance each other inside the literal.
+                    i += 1;
+                }
+            }
+            JsScan::Code => {
+                if b[i..].starts_with(b"//") {
+                    *state = JsScan::LineComment;
+                    break;
+                } else if b[i..].starts_with(b"/*") {
+                    *state = JsScan::BlockComment;
+                    i += 2;
+                } else {
+                    match b[i] {
+                        b'\'' | b'"' => {
+                            *state = JsScan::Quoted(b[i]);
+                            i += 1;
+                        }
+                        b'`' => {
+                            *state = JsScan::Template;
+                            i += 1;
+                        }
+                        b'(' => {
+                            depth.paren += 1;
+                            i += 1;
+                        }
+                        b'[' => {
+                            depth.bracket += 1;
+                            i += 1;
+                        }
+                        b'{' => {
+                            depth.brace += 1;
+                            i += 1;
+                        }
+                        b')' => {
+                            depth.paren -= 1;
+                            stray |= depth.paren < 0;
+                            i += 1;
+                        }
+                        b']' => {
+                            depth.bracket -= 1;
+                            stray |= depth.bracket < 0;
+                            i += 1;
+                        }
+                        b'}' => {
+                            depth.brace -= 1;
+                            stray |= depth.brace < 0;
+                            i += 1;
+                        }
+                        _ => i += 1,
+                    }
+                }
+            }
+        }
+    }
+    if matches!(*state, JsScan::LineComment | JsScan::Quoted(_)) {
+        // Neither a `//` comment nor a plain string outlives its newline.
+        *state = JsScan::Code;
+    }
+    stray
+}
+
+/// Whether a line contains `<cf…>` or `</cf…>` markup.
+fn line_has_cfml_tag(line: &str) -> bool {
+    line.match_indices('<').any(|(i, _)| is_cf_tag_start(line, i))
+}
+
+/// A range holding nothing but whitespace is not worth a virtual document of its own.
+fn has_code(s: &str) -> bool {
+    s.bytes().any(|b| !b.is_ascii_whitespace())
 }
