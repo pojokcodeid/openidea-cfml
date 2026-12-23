@@ -33,7 +33,7 @@ From a fresh checkout to a working formatter, in order.
 
 ### 1. Install the plugin
 
-The plugin is not on the OpenIDEA marketplace yet, so it is built and installed from source.
+The plugin is available on the [OpenIDEA marketplace](https://openidea.sh) as **CFML** (`cfmleditor.cfml`) — install it from **Settings → Plugins → Marketplace**. To build from source instead, follow the steps below.
 
 **Requirements**
 
