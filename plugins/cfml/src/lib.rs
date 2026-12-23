@@ -11,7 +11,8 @@ mod views;
 
 use cfml_core::catalog::CfmlEngine;
 use cfml_core::features::{
-    CompletionOptions, IncludeAttrsMode, QuoteType, WorkspaceCfc, build_workspace_cfc,
+    CompletionOptions, DiagnosticOptions, IncludeAttrsMode, QuoteType, WorkspaceCfc,
+    build_workspace_cfc, parse_tag_patterns,
 };
 use cfml_core::lexer::{LexResult, lex};
 use cfml_core::parser::{ParsedFile, parse};
@@ -182,6 +183,20 @@ pub(crate) fn configured_engine() -> CfmlEngine {
         .as_deref()
         .map(CfmlEngine::parse)
         .unwrap_or(CfmlEngine::All)
+}
+
+/// Custom-tag patterns plus the unknown-tag toggle for [`features::diagnostics_with_options`].
+///
+/// Clearing the pattern setting falls back to the built-in default rather than to "no patterns",
+/// so an empty value can never switch every custom tag back into an error.
+pub(crate) fn configured_diagnostic_options() -> DiagnosticOptions {
+    DiagnosticOptions {
+        custom_tag_patterns: setting_str("customTagPatterns")
+            .map(|raw| parse_tag_patterns(&raw))
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| DiagnosticOptions::default().custom_tag_patterns),
+        report_unknown_cf_tags: setting_bool("reportUnknownCfTags", false),
+    }
 }
 
 pub(crate) fn configured_completion_opts() -> CompletionOptions {

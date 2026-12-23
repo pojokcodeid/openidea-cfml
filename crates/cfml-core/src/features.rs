@@ -4,6 +4,7 @@
 
 use crate::catalog::{
     CGI_VARIABLES, CfDocEntry, CfmlEngine, DATA_TYPES, DOCBLOCK_TAGS, HTML_VOID_TAGS, KEYWORDS,
+    OPTIONAL_CLOSING_CFML_TAGS,
     SCOPES, catalog, find_cgi_var, find_scope,
 };
 use crate::lexer::{LexResult, TokenCategory, is_ident_char};
@@ -1837,7 +1838,86 @@ fn parse_hex_color(hex: &str) -> Option<(f32, f32, f32, f32)> {
 // Diagnostics
 // ---------------------------------------------------------------------------
 
+/// Options that steer the structural diagnostics (see [`diagnostics_with_options`]).
+#[derive(Debug, Clone)]
+pub struct DiagnosticOptions {
+    /// `*` globs, matched case-insensitively against the tag name, that mark a tag as a custom
+    /// tag. A matching tag is never reported as unclosed, even when CFDocs documents a tag with
+    /// that name.
+    pub custom_tag_patterns: Vec<String>,
+    /// Also report `cf…` names that are neither documented nor matched by
+    /// [`Self::custom_tag_patterns`] — that is how a typo like `<cfquerry>` gets caught.
+    pub report_unknown_cf_tags: bool,
+}
+
+impl Default for DiagnosticOptions {
+    fn default() -> Self {
+        Self {
+            // The `cf_` / `CF_DO_` naming used by the custom tags in this project.
+            custom_tag_patterns: parse_tag_patterns(DEFAULT_CUSTOM_TAG_PATTERNS),
+            report_unknown_cf_tags: false,
+        }
+    }
+}
+
+/// Default value of the `customTagPatterns` setting.
+pub const DEFAULT_CUSTOM_TAG_PATTERNS: &str = "cf_*";
+
+/// Splits a `customTagPatterns` setting into individual globs.
+pub fn parse_tag_patterns(raw: &str) -> Vec<String> {
+    raw.split([',', ';', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Case-insensitive glob match: `*` runs of any characters, `?` exactly one character.
+pub fn glob_match(pattern: &str, value: &str) -> bool {
+    let p: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
+    let v: Vec<char> = value.to_ascii_lowercase().chars().collect();
+    let (mut pi, mut vi) = (0usize, 0usize);
+    let mut star: Option<usize> = None;
+    let mut mark = 0usize;
+    while vi < v.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == v[vi]) {
+            pi += 1;
+            vi += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = vi;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            vi = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+/// Structural diagnostics with the default [`DiagnosticOptions`].
 pub fn diagnostics(text: &str, lex: &LexResult, engine: CfmlEngine) -> Vec<DiagnosticEntry> {
+    diagnostics_with_options(text, lex, engine, &DiagnosticOptions::default())
+}
+
+/// Unclosed / unexpected / discouraged tags, plus optionally unknown ones.
+///
+/// A `cf…` name that CFDocs does not document is a custom tag: CFML allows it to be called with
+/// no end tag at all, so it is never tracked on the stack and never reported. `custom_tag_patterns`
+/// extends that exemption to documented names, and `report_unknown_cf_tags` turns the same
+/// classification around to flag typos instead.
+pub fn diagnostics_with_options(
+    text: &str,
+    lex: &LexResult,
+    engine: CfmlEngine,
+    opts: &DiagnosticOptions,
+) -> Vec<DiagnosticEntry> {
     let lines = LineIndex::new(text);
     let mut out = Vec::new();
     let cat = catalog();
@@ -1848,6 +1928,31 @@ pub fn diagnostics(text: &str, lex: &LexResult, engine: CfmlEngine) -> Vec<Diagn
             continue;
         }
         let lower = tag.name.to_ascii_lowercase();
+        let known = cat.get_tag(&lower).is_some();
+        let listed = opts
+            .custom_tag_patterns
+            .iter()
+            .any(|p| glob_match(p, &lower));
+
+        if !known {
+            if opts.report_unknown_cf_tags && !listed {
+                out.push(DiagnosticEntry {
+                    span: lines.span_at(text, tag.name_start, tag.name_end),
+                    message: if tag.is_closing {
+                        format!("Unknown closing tag `</{}>`", tag.name)
+                    } else {
+                        format!("Unknown CFML tag `<{}>`", tag.name)
+                    },
+                    is_error: false,
+                    code: "cfml-unknown-tag",
+                });
+            }
+            continue;
+        }
+        if listed {
+            continue;
+        }
+
         if tag.is_closing {
             if let Some(pos) = stack
                 .iter()
@@ -1856,6 +1961,10 @@ pub fn diagnostics(text: &str, lex: &LexResult, engine: CfmlEngine) -> Vec<Diagn
                 // Anything between pos+1..stack.len() was unclosed
                 while stack.len() > pos + 1 {
                     let unclosed = stack.pop().expect("len checked");
+                    if OPTIONAL_CLOSING_CFML_TAGS.contains(&unclosed.name.to_ascii_lowercase().as_str())
+                    {
+                        continue;
+                    }
                     out.push(DiagnosticEntry {
                         span: lines.span_at(text, unclosed.name_start, unclosed.name_end),
                         message: format!("Unclosed `<{}>` tag", unclosed.name),
@@ -1893,6 +2002,10 @@ pub fn diagnostics(text: &str, lex: &LexResult, engine: CfmlEngine) -> Vec<Diagn
     }
 
     for unclosed in stack {
+        // `<cfhttp>` / `<cfprocessingdirective>` may legitimately drop their end tag.
+        if OPTIONAL_CLOSING_CFML_TAGS.contains(&unclosed.name.to_ascii_lowercase().as_str()) {
+            continue;
+        }
         out.push(DiagnosticEntry {
             span: lines.span_at(text, unclosed.name_start, unclosed.name_end),
             message: format!("Unclosed `<{}>` tag", unclosed.name),

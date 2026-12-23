@@ -26,7 +26,7 @@ CFML & CFScript IDE support converted from [`cfmleditor/cfmleditor`](https://git
 
 | Page (Settings → CFML) | Keys |
 | --- | --- |
-| General & Engine | `engineName`, `webroot`, `indexComponents`, `enableDiagnostics` |
+| General & Engine | `engineName`, `webroot`, `indexComponents`, `enableDiagnostics`, `customTagPatterns`, `reportUnknownCfTags` |
 | Editor & Completion | `suggestGlobalFunctions`, `suggestGlobalTags`, `tagAttributeQuoteType`, `tagIncludeAttributes`, `globalFunctionsFirstLetterUpper`, `parameterNameInlayHints`, `componentPathInlayHint`, `showImplicitFunctions`, `semanticHighlighting`, `cfformatEnabled`, `cfformatConfig` |
 | Linting (CFLint) | `cflintEnabled`, `cflintJar` |
 

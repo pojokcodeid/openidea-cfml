@@ -515,25 +515,32 @@ pub const ATOMS: &[&str] = &["true", "false", "null", "yes", "no"];
 
 pub const NON_CLOSING_CFML_TAGS: &[&str] = &[
     "cfabort",
+    "cfajaximport",
+    "cfajaxproxy",
     "cfapplication",
     "cfargument",
     "cfassociate",
     "cfbreak",
+    "cfcache",
     "cfchartdata",
     "cfcollection",
     "cfcontent",
     "cfcontinue",
     "cfcookie",
+    "cfdbinfo",
     "cfdirectory",
     "cfdump",
     "cfelse",
     "cfelseif",
     "cferror",
     "cfexecute",
+    "cffeed",
     "cfexit",
     "cffile",
     "cfflush",
     "cfheader",
+    "cfhtmlbody",
+    "cfhtmlhead",
     "cfhttpparam",
     "cfimage",
     "cfimport",
@@ -547,11 +554,12 @@ pub const NON_CLOSING_CFML_TAGS: &[&str] = &[
     "cfloginuser",
     "cflogout",
     "cfmailparam",
+    "cfmodule",
     "cfobject",
     "cfobjectcache",
+    "cfpageencoding",
     "cfparam",
     "cfpop",
-    "cfprocessingdirective",
     "cfprocparam",
     "cfprocresult",
     "cfproperty",
@@ -559,6 +567,7 @@ pub const NON_CLOSING_CFML_TAGS: &[&str] = &[
     "cfregistry",
     "cfreportparam",
     "cfrethrow",
+    "cfretry",
     "cfreturn",
     "cfschedule",
     "cfsearch",
@@ -569,7 +578,16 @@ pub const NON_CLOSING_CFML_TAGS: &[&str] = &[
     "cfthrow",
     "cfupdate",
     "cfwddx",
+    "cfzipparam",
 ];
+
+/// Tags whose end tag is optional: `<cfhttp>` without a body is perfectly legal, yet
+/// `</cfhttp>` is written just as often to wrap `<cfhttpparam>` children. The same goes for
+/// `<cfftp>`, which is written both as `<cfftp …>` and `<cfftp … />`. They are tracked like
+/// any other container so a written end tag finds its opener, but a *missing* one is never
+/// reported — leaving them in [`NON_CLOSING_CFML_TAGS`] would make the written end tag
+/// "unexpected", and removing them without this list would make the omitted one "unclosed".
+pub const OPTIONAL_CLOSING_CFML_TAGS: &[&str] = &["cfhttp", "cfftp", "cfprocessingdirective"];
 
 pub const HTML_VOID_TAGS: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",

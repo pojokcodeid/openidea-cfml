@@ -194,6 +194,10 @@ pub fn lex(text: &str, force_script: bool) -> LexResult {
         lex_script_slice(text, 0, text.len(), &mut res);
     } else {
         lex_template(text, &mut res);
+        // A CFML tag nested in another tag's attribute list is read while that outer tag is
+        // still being parsed, so it lands in `tags` first. Every other tag is already in source
+        // order, so this is a no-op for them and restores it for the nested ones.
+        res.tags.sort_by_key(|tag| tag.start);
     }
     res
 }
@@ -261,10 +265,7 @@ fn lex_template(text: &str, res: &mut LexResult) {
                 // Fall through to parse the closing tag normally.
             } else {
                 // Inside <cfquery>, still highlight <cfqueryparam> / <cfif> / <cfelse> and #...#.
-                if lang == EmbeddedLang::Sql
-                    && bytes[i] == b'<'
-                    && text.get(i + 1..i + 3).is_some_and(|p| p.eq_ignore_ascii_case("cf"))
-                {
+                if lang == EmbeddedLang::Sql && is_cf_tag_start(text, i) {
                     if i > embedded_lexed {
                         lex_sql_body(text, embedded_lexed, i, res);
                     }
@@ -396,6 +397,21 @@ fn lex_template(text: &str, res: &mut LexResult) {
             i += text[i..].chars().next().map_or(1, char::len_utf8);
         }
     }
+}
+
+/// `<cfif …>` / `</cfif>` — CFML tags may be embedded in the SQL body of a `<cfquery>`.
+pub(crate) fn is_cf_tag_start(text: &str, i: usize) -> bool {
+    let bytes = text.as_bytes();
+    if bytes.get(i) != Some(&b'<') {
+        return false;
+    }
+    let name = if bytes.get(i + 1) == Some(&b'/') {
+        i + 2
+    } else {
+        i + 1
+    };
+    text.get(name..name + 2)
+        .is_some_and(|p| p.eq_ignore_ascii_case("cf"))
 }
 
 fn try_match_closing_tag(text: &str, start: usize, tag_name: &str) -> Option<usize> {
@@ -561,6 +577,16 @@ fn parse_tag(text: &str, start: usize, res: &mut LexResult) -> usize {
             });
             i += 1;
             break;
+        }
+
+        // A CFML tag nested inside this tag's attribute list, as in
+        // `<option value="#i#" <cfif …>selected</cfif>>` — the usual way of making a single
+        // attribute conditional. Read it as a tag of its own so its end tag has something to
+        // close, then resume: `selected` really is an attribute of `<option>`, which is the
+        // whole point of writing it that way.
+        if bytes[i] == b'<' && is_cf_tag_start(text, i) {
+            i = parse_tag(text, i, res).max(i + 1);
+            continue;
         }
 
         if is_ident_start(bytes[i]) {

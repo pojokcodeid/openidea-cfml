@@ -1,8 +1,9 @@
 use cfml_core::catalog::{CfmlEngine, catalog};
 use cfml_core::features::{
-    CompletionOptions, build_docblock_for_line, build_workspace_cfc, complete,
-    compute_code_map_stats, diagnostics, document_links, find_definition, find_matching_tag,
-    hover, inlay_hints, path_to_cfc_package, signature_help, toggle_comment_edit,
+    CompletionOptions, DiagnosticOptions, build_docblock_for_line, build_workspace_cfc, complete,
+    compute_code_map_stats, diagnostics, diagnostics_with_options, document_links, find_definition,
+    find_matching_tag, glob_match, hover, inlay_hints, parse_tag_patterns, path_to_cfc_package,
+    signature_help, toggle_comment_edit,
 };
 use cfml_core::lexer::{TokenCategory, lex};
 use cfml_core::parser::parse;
@@ -822,5 +823,300 @@ fn prose_that_starts_with_a_fragment_word_is_not_sql() {
         l.embedded_regions.is_empty(),
         "no SQL region: {:?}",
         l.embedded_regions
+    );
+}
+
+#[test]
+fn cfif_inside_cfquery_body_is_closed_by_its_inline_end_tag() {
+    // `<cfif>` … `</cfif>` written inline in the SQL body of a `<cfquery>`: the closing tag is
+    // CFML markup too and must be lexed, otherwise the whole `<cfif>` looks unclosed.
+    let src = r##"<cfquery name="qData" datasource="#iif(isDefined("DSN"), "DSN", "ATTRIBUTES.DSN")#">
+    select THRMreimInterface.emp_id
+    from THRMEmpPersonData pdata
+    where period_code = <cfif qLocation.worklocation_code EQ 'G08UP'> 'MONTHLYG8' <cfelse> 'MONTHLY' </cfif>
+      and company_id = 108
+      and month(PayStartDate) = #month(EndDate)#
+    group by THRMreimInterface.emp_id
+</cfquery>
+"##;
+    let l = lex(src, false);
+    let diags = diagnostics(src, &l, CfmlEngine::All);
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+
+    let cfif_at = src.find("<cfif").unwrap() + 2;
+    let close_at = find_matching_tag(&l, cfif_at).expect("matching </cfif>");
+    assert!(src[close_at..].starts_with("cfif>"));
+}
+
+
+
+#[test]
+fn custom_tags_are_not_reported_as_unclosed() {
+    // A `cf…` name that is not a documented CFML tag is a custom tag; it may be invoked
+    // without an end tag, so neither the open nor the close form is a problem.
+    let cases = [
+        // The shape used by DO_SF_V32_HRMSALARYCOMPONENT.cfm — attributes, no end tag.
+        "<CF_DO_SF_V32_HRMSALARYCOMPONENT\n    EMPID = \"#Attributes.empid#\"\n    PERIODE = \"#periodrecur#\"\n>",
+        "<CF_DO_SF_V32_HRMDECRYPT ATTRIBUTES=\"x\">",
+        "<cf_mytag attr=\"1\">",
+        "<cf_mytag>x</cf_mytag>",
+        "<cfmodule name=\"myTag.cfm\">",
+        "<cfmodule template=\"inc/header.cfm\" attributecollection=\"x\">",
+        // `cfhttp` is non-closing, so it is used bare (an end tag would itself be invalid).
+        "<cfhttp url=\"https://example.com\">",
+    ];
+    for src in cases {
+        let l = lex(src, false);
+        let d = diagnostics(src, &l, CfmlEngine::All);
+        assert!(d.is_empty(), "unexpected diagnostics for {src:?}: {d:?}");
+    }
+}
+
+#[test]
+fn a_custom_tag_does_not_hide_a_real_unclosed_tag() {
+    // The custom tag is matched silently, but a documented tag left open is still an error.
+    let src = "<CF_DO_SF_V32_HRMSALARYCOMPONENT EMPID=\"1\">\n<cfoutput>hi\n";
+    let l = lex(src, false);
+    let d = diagnostics(src, &l, CfmlEngine::All);
+    assert_eq!(d.len(), 1, "diagnostics: {d:?}");
+    assert_eq!(d[0].code, "cfml-unclosed-tag");
+    assert!(d[0].message.contains("cfoutput"), "message: {}", d[0].message);
+
+    // …and an unknown closing tag on its own is not "unexpected" either.
+    let lone_close = "</CF_DO_SF_V32_HRMDECRYPT>";
+    let l2 = lex(lone_close, false);
+    assert!(diagnostics(lone_close, &l2, CfmlEngine::All).is_empty());
+}
+
+#[test]
+fn custom_tag_patterns_are_case_insensitive_globs() {
+    // The names actually seen in the project.
+    assert!(glob_match("cf_*", "cf_mytag"));
+    assert!(glob_match("cf_*", "CF_DO_SF_V32_HRMSALARYCOMPONENT"));
+    assert!(glob_match("cf_*", "CF_DO_SF_V32_HRMDECRYPT"));
+    // …and the real CFML tags that must NOT be swallowed by the same pattern.
+    assert!(!glob_match("cf_*", "cfif"));
+    assert!(!glob_match("cf_*", "cfoutput"));
+    assert!(!glob_match("cf_*", "cfquerry"));
+
+    assert!(glob_match("myco:*", "myco:header"));
+    assert!(glob_match("*tag", "customtag"));
+    assert!(glob_match("cf?*", "cfx"));
+    assert!(glob_match("", ""));
+    assert!(!glob_match("", "cfif"));
+
+    assert_eq!(
+        parse_tag_patterns(" cf_*, myco_* ;\n ns_ "),
+        vec!["cf_*", "myco_*", "ns_"]
+    );
+    assert!(parse_tag_patterns("  ,  ").is_empty());
+}
+
+#[test]
+fn unknown_cf_tags_are_reported_only_when_the_setting_is_on() {
+    let strict = DiagnosticOptions {
+        report_unknown_cf_tags: true,
+        ..DiagnosticOptions::default()
+    };
+
+    // Off by default: a typo and a custom tag are both silent (no false positives).
+    let typo = "<cfquerry>select 1</cfquerry>";
+    let l = lex(typo, false);
+    assert!(diagnostics(typo, &l, CfmlEngine::All).is_empty());
+
+    // On: the undocumented name is flagged — as a warning, and once per tag.
+    let d = diagnostics_with_options(typo, &l, CfmlEngine::All, &strict);
+    assert_eq!(d.len(), 2, "diagnostics: {d:?}");
+    assert!(d.iter().all(|e| e.code == "cfml-unknown-tag" && !e.is_error), "{d:?}");
+
+    // The default pattern keeps custom tags out of strict mode entirely.
+    let custom = "<cf_mytag>x</cf_mytag>";
+    let l2 = lex(custom, false);
+    assert!(diagnostics_with_options(custom, &l2, CfmlEngine::All, &strict).is_empty());
+
+    // Documented tags keep their unclosed check even under strict mode.
+    let mixed = "<cfoutput>hi";
+    let l3 = lex(mixed, false);
+    let d3 = diagnostics_with_options(mixed, &l3, CfmlEngine::All, &strict);
+    assert_eq!(d3.len(), 1, "diagnostics: {d3:?}");
+    assert_eq!(d3[0].code, "cfml-unclosed-tag");
+}
+
+#[test]
+fn a_custom_tag_pattern_can_exempt_a_documented_tag() {
+    // `cfoutput` is documented, but a project may declare its own namesake a custom tag.
+    let src = "<cfoutput>hi";
+    let l = lex(src, false);
+    assert_eq!(diagnostics(src, &l, CfmlEngine::All).len(), 1);
+
+    let opts = DiagnosticOptions {
+        custom_tag_patterns: parse_tag_patterns("cfoutput"),
+        report_unknown_cf_tags: false,
+    };
+    assert!(diagnostics_with_options(src, &l, CfmlEngine::All, &opts).is_empty());
+}
+
+
+#[test]
+fn a_cfif_written_inside_an_attribute_list_still_finds_its_end_tag() {
+    // BahanFromSF5/aktuaria/index.cfm:109 — `<cfif>` sits inside `<option>`'s attribute list,
+    // which is how `selected` is made conditional. It used to be swallowed as an attribute name
+    // of `<option>`, so `</cfif>` was reported as having nothing to close.
+    let src = concat!(
+        "<select>\n",
+        "<cfloop from=\"1\" to=\"12\" index=\"i\">\n",
+        "<option value=\"#i#\" <cfif month(now()) eq i>selected</cfif>>#i#</option>\n",
+        "</cfloop>\n",
+        "</select>\n",
+    );
+    let l = lex(src, false);
+
+    // Source order survives even though `<option>` only finishes reading after its nested tags.
+    let order: Vec<&str> = l.tags.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        order,
+        ["select", "cfloop", "option", "cfif", "cfif", "option", "cfloop", "select"],
+        "tags: {order:?}"
+    );
+
+    let opts = DiagnosticOptions::default();
+    let offenders: Vec<_> = diagnostics_with_options(src, &l, CfmlEngine::All, &opts)
+        .into_iter()
+        .filter(|d| matches!(d.code, "cfml-unclosed-tag" | "cfml-unexpected-close-tag"))
+        .collect();
+    assert!(offenders.is_empty(), "{offenders:?}");
+
+    // A genuinely stray `</cfif>` is still reported — the fix is not a blanket suppression.
+    let stray = "<cfloop></cfif></cfloop>";
+    let l2 = lex(stray, false);
+    let still: Vec<_> = diagnostics_with_options(stray, &l2, CfmlEngine::All, &opts)
+        .into_iter()
+        .filter(|d| d.code == "cfml-unexpected-close-tag")
+        .collect();
+    assert_eq!(still.len(), 1, "{still:?}");
+}
+
+#[test]
+fn optional_end_tags_are_matched_when_written_and_forgiven_when_omitted() {
+    // cfhttp / cfprocessingdirective sit in neither camp: their end tag is optional, so both
+    // `<cfhttp …></cfhttp>` and a bare `<cfhttp …>` are legal. They used to be listed as
+    // non-closing, which made the *written* end tag report as unexpected.
+    let opts = DiagnosticOptions::default();
+    let codes = |src: &str| -> Vec<&'static str> {
+        let l = lex(src, false);
+        diagnostics_with_options(src, &l, CfmlEngine::All, &opts)
+            .iter()
+            .map(|d| d.code)
+            .collect()
+    };
+
+    // Written end tag finds its opener.
+    assert_eq!(
+        codes("<cfhttp url=\"x\"><cfhttpparam name=\"a\" value=\"b\"></cfhttp>"),
+        [] as [&str; 0]
+    );
+    // Omitted end tag is forgiven.
+    assert_eq!(
+        codes("<cfhttp url=\"x\" />"),
+        [] as [&str; 0],
+    );
+    assert_eq!(codes("<cfprocessingdirective suppresswhitespace=\"yes\">"), [] as [&str; 0]);
+    assert_eq!(
+        codes("<cfprocessingdirective suppresswhitespace=\"yes\">a</cfprocessingdirective>"),
+        [] as [&str; 0]
+    );
+
+    // An end tag with no opener is still an error — the fix is not a blanket suppression.
+    assert_eq!(codes("</cfhttp>"), ["cfml-unexpected-close-tag"]);
+    assert_eq!(
+        codes("<cfprocessingdirective>x</cfprocessingdirective>"),
+        [] as [&str; 0]
+    );
+
+    // An optional tag popped by an outer end tag is not reported either, while the outer
+    // container that genuinely has no end tag still is.
+    assert_eq!(
+        codes("<cfquery>select <cfhttp url=\"x\">1</cfquery>"),
+        [] as [&str; 0]
+    );
+    assert_eq!(
+        codes("<cfquery>select <cfhttp url=\"x\">1"),
+        ["cfml-unclosed-tag"]
+    );
+
+    // cfftp is written both ways in the wild — `<cfftp … />` and a bare `<cfftp …>`, sometimes
+    // within the same file — and its end tag is never used at all.
+    assert_eq!(
+        codes("<cfftp action=\"open\" connection=\"c\" />"),
+        [] as [&str; 0]
+    );
+    assert_eq!(
+        codes("<cfftp action=\"putFile\" connection=\"c\">"),
+        [] as [&str; 0]
+    );
+    assert_eq!(codes("</cfftp>"), ["cfml-unexpected-close-tag"]);
+}
+
+/// Every structural diagnostic our plugin reports across the whole Danone tree — used to spot
+/// false-positive classes, not individual files.
+#[test]
+#[ignore = "reads local fixtures outside the repository"]
+fn local_audit_structural_diagnostics() {
+    use std::collections::BTreeMap;
+    let root = "/Users/asepkomarudin/Office/dataon_code/sf7/Danone";
+    let opts = DiagnosticOptions::default();
+    let mut by_code: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
+    let mut files = 0usize;
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if matches!(
+                p.extension().and_then(|s| s.to_str()).map(str::to_ascii_lowercase).as_deref(),
+                Some("cfm" | "cfc" | "cfml" | "cfs")
+            ) {
+                out.push(p);
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    walk(std::path::Path::new(root), &mut paths);
+    for p in &paths {
+        let Ok(src) = std::fs::read_to_string(p) else { continue };
+        files += 1;
+        let l = lex(&src, false);
+        for d in diagnostics_with_options(&src, &l, CfmlEngine::All, &opts) {
+            let ln = d.span.start.line + 1;
+            by_code
+                .entry(d.code)
+                .or_default()
+                .push(format!("{}:{}: {}", p.display(), ln, d.message));
+        }
+    }
+    println!("scanned {files} files, {} diagnostics", by_code.values().map(Vec::len).sum::<usize>());
+    for (code, hits) in &by_code {
+        println!("\n== {code} ({})", hits.len());
+        for h in hits.iter().take(8) {
+            println!("   {h}");
+        }
+        if hits.len() > 8 {
+            println!("   … {} more", hits.len() - 8);
+        }
+    }
+    // One hit is a *true* positive, verified against Lucee 5.3.7: that file is missing the `>`
+    // that closes `<cfset …>` on line 20, so the engine itself rejects it with
+    // "tag [cfset] is not closed". Anything else is a false positive of ours.
+    const KNOWN_BROKEN: &[&str] =
+        &["soulbackend/main/src/report/py/SFRGenericStatutoryReport.cfm"];
+    let false_positives: Vec<&String> = by_code
+        .values()
+        .flatten()
+        .filter(|hit| !KNOWN_BROKEN.iter().any(|p| hit.contains(p)))
+        .collect();
+    assert!(
+        false_positives.is_empty(),
+        "structural false positives remain: {false_positives:#?}"
     );
 }

@@ -257,7 +257,12 @@ impl DiagnosticsProvider for crate::CfmlPlugin {
         }
         let engine = configured_engine();
         let (lex_res, _) = self.scan(&doc.path, &doc.language, doc.version, &doc.text);
-        features::diagnostics(&doc.text, lex_res, engine)
+        features::diagnostics_with_options(
+            &doc.text,
+            lex_res,
+            engine,
+            &crate::configured_diagnostic_options(),
+        )
             .into_iter()
             .map(|d| {
                 let mut diag = Diagnostic::new(

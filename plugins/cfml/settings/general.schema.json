@@ -28,6 +28,20 @@
       "description": "Report unclosed CFML tags, unexpected closing tags, and discouraged tags while editing.",
       "default": true,
       "group": "Inspections"
+    },
+    "customTagPatterns": {
+      "type": "string",
+      "title": "Custom tag patterns",
+      "description": "Comma-separated, case-insensitive globs (* and ?) marking CFML custom tags, e.g. 'cf_*, myco_*'. A matching tag is never reported as unclosed, even when CFDocs documents a tag with that name. Custom tags need no end tag at all, so undocumented cf… names are always exempt regardless of this list.",
+      "default": "cf_*",
+      "group": "Inspections"
+    },
+    "reportUnknownCfTags": {
+      "type": "boolean",
+      "title": "Report unknown CFML tags",
+      "description": "Warn about cf… names that are neither documented in CFDocs nor matched by Custom tag patterns — catches typos such as <cfquerry>. Off by default, so custom tags never produce noise.",
+      "default": false,
+      "group": "Inspections"
     }
   }
 }
