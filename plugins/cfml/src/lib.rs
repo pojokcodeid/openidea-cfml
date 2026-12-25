@@ -409,12 +409,12 @@ mod tests {
         let mut plugin = CfmlPlugin::default();
         plugin.activate(&Context::default()).unwrap();
         assert!(host.subscriptions().contains(&EventKind::FileSaved));
-        let hl = plugin.highlights("cfml", &cfm_text);
+        let hl = plugin.highlights("cfm", &cfm_text);
         assert!(!hl.is_empty());
 
         let inj = plugin.injections(&LfDoc {
             path: "/proj/index.cfm".into(),
-            language: "cfml".into(),
+            language: "cfm".into(),
             version: 1,
             text: cfm_text.clone(),
         });
@@ -424,7 +424,7 @@ mod tests {
             .hover(
                 &Document {
                     path: "/proj/index.cfm".into(),
-                    language: "cfml".into(),
+                    language: "cfm".into(),
                     version: 1,
                     text: cfm_text.clone(),
                 },
@@ -436,7 +436,7 @@ mod tests {
         let defs = plugin.definition(
             &Document {
                 path: "/proj/index.cfm".into(),
-                language: "cfml".into(),
+                language: "cfm".into(),
                 version: 1,
                 text: cfm_text.clone(),
             },
@@ -449,7 +449,7 @@ mod tests {
         let hints = plugin.inlay_hints(
             &Document {
                 path: "/proj/index.cfm".into(),
-                language: "cfml".into(),
+                language: "cfm".into(),
                 version: 1,
                 text: cfm_text.clone(),
             },
@@ -491,7 +491,7 @@ mod tests {
         let actions = plugin.code_actions(
             &Document {
                 path: "/proj/models/UserService.cfc".into(),
-                language: "cfml".into(),
+                language: "cfm".into(),
                 version: 1,
                 text: cfc_text.clone(),
             },
@@ -499,13 +499,13 @@ mod tests {
         );
         assert!(actions.iter().any(|a| a.title.contains("Generate DocBlock")));
 
-        host.open_editor("/proj/models/UserService.cfc", "cfml", &cfc_text, &[(2, 5, 2, 5)]);
+        host.open_editor("/proj/models/UserService.cfc", "cfm", &cfc_text, &[(2, 5, 2, 5)]);
         plugin
             .run_command("generate-docblock", &host.invocation(), None)
             .unwrap();
         assert!(host.editor_text().contains("@param id numeric"));
 
-        host.open_editor("/proj/index.cfm", "cfml", &cfm_text, &[(0, 0, 0, 0)]);
+        host.open_editor("/proj/index.cfm", "cfm", &cfm_text, &[(0, 0, 0, 0)]);
         plugin
             .run_command("toggle-cfml-comment", &host.invocation(), None)
             .unwrap();
@@ -516,7 +516,7 @@ mod tests {
 
         let diags = plugin.diagnostics(&Document {
             path: "/proj/bad.cfm".into(),
-            language: "cfml".into(),
+            language: "cfm".into(),
             version: 1,
             text: "<cfif true>oops".into(),
         });

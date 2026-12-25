@@ -1,5 +1,11 @@
 id = "cfs"
 name = "CFScript"
+# The built-in `cfscript` language (OpenIDEA 0.1.63) owns the `cfs` extension,
+# which strips it from this definition; its grammar would then shadow this
+# plugin's syntax-provider and the providers would no longer match `.cfs`
+# documents. Name patterns are matched before extensions, so these keep
+# `.cfs` files on this language, where the plugin applies in full.
+filenames = ["*.cfs", "*.CFS"]
 extensions = ["cfs"]
 line-comment = "//"
 block-comment = ["/*", "*/"]

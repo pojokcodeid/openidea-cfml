@@ -1,17 +1,18 @@
 id = "cfmleditor.cfml"
 name = "CFML"
-version = "0.1.1"
+version = "0.1.2"
 description = "CFML and CFScript language support converted from cfmleditor: syntax highlighting, outline, folding, SQL/JS/CSS injections, embedded CFDocs hover/completion/signature help, parameter inlay hints, CFC workspace indexing, snippets, file templates, box cfformat formatting, CFLint diagnostics on save, and optional clif LSP/DAP integration."
 authors = ["cfmleditor contributors", "openidea-cfml"]
 homepage = "https://github.com/pojokcodeid/openidea-cfml"
 license = "MIT"
-change-notes = "0.1.1 — False-positive cleanup: `</cfif>` written inside a `<cfquery>` SQL body is now lexed; undocumented `cf…` custom tags (e.g. `<CF_DO_SF_V32_HRMSALARYCOMPONENT>`) are no longer reported unclosed, with new `customTagPatterns` globs (default `cf_*`) and `reportUnknownCfTags` (default off); 11 tags that take no end tag added to the non-closing list; `cfhttp`/`cfftp`/`cfprocessingdirective` end tags are now optional (legal when written, forgiven when omitted); a CFML tag nested in an attribute list is parsed as its own tag; and `<script>` bodies cut by CFML are injected as complete, delimiter-balanced JavaScript only, eliminating the spurious JSX parse errors."
+change-notes = "0.1.2 — Works again with OpenIDEA 0.1.63's built-in CFML grammar: the grammar owns the `cfml` language id and the `cfm`/`cfc` extensions, which shadowed this plugin's syntax-provider (SQL inside `queryExecute(\"…\")` lost its highlighting) and left `.cfml` files as plain text. CFML files now detect to the plugin's own grammar-less `cfm` language and `.cfs` files to `cfs` again, so highlighting, injections and all editor providers apply in full. Custom `when` clauses and keymaps that test `editorLangId == cfml` should also accept `cfm`. 0.1.1 — False-positive cleanup: `</cfif>` written inside a `<cfquery>` SQL body is now lexed; undocumented `cf…` custom tags (e.g. `<CF_DO_SF_V32_HRMSALARYCOMPONENT>`) are no longer reported unclosed, with new `customTagPatterns` globs (default `cf_*`) and `reportUnknownCfTags` (default off); 11 tags that take no end tag added to the non-closing list; `cfhttp`/`cfftp`/`cfprocessingdirective` end tags are now optional (legal when written, forgiven when omitted); a CFML tag nested in an attribute list is parsed as its own tag; and `<script>` bodies cut by CFML are injected as complete, delimiter-balanced JavaScript only, eliminating the spurious JSX parse errors."
 categories = ["languages", "frameworks", "tools"]
 icon = "icons/cfml.svg"
 icon-dark = "icons/cfml_dark.svg"
 engines.openidea = "^1.22"
 wasm = "dist/plugin.wasm"
 activation = [
+    "on-language:cfm",
     "on-language:cfml",
     "on-language:cfs",
     "on-command:*",
@@ -46,7 +47,7 @@ optional = [
 "fs.read:~/.CommandBox" = "Find the CFLint JAR CommandBox installed under ~/.CommandBox for fast linting; without it set the JAR path in Settings › CFML › Linting, or lint through box cflint."
 
 [[contributes.languages]]
-path = "languages/cfml.toml"
+path = "languages/cfm.toml"
 
 [[contributes.languages]]
 path = "languages/cfs.toml"
@@ -71,25 +72,25 @@ icon = "icons/cfs.svg"
 id = "open-cfdocs"
 title = "CFML: Open CFDocs for Current Word"
 category = "CFML"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "open-engine-docs"
 title = "CFML: Open Engine Docs for Current Word"
 category = "CFML"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "open-application-file"
 title = "CFML: Open Active Application File"
 category = "CFML"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "go-to-matching-tag"
 title = "CFML: Go to Matching Tag"
 category = "CFML"
-when = "editorLangId == cfml || editorLang == cfml"
+when = "editorLangId == cfm || editorLangId == cfml || editorLang == cfm || editorLang == cfml"
 
 [[contributes.commands]]
 id = "copy-package"
@@ -100,19 +101,19 @@ category = "CFML"
 id = "insert-cfdump"
 title = "CFML: Insert cfdump / writeDump"
 category = "CFML"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "toggle-cfml-comment"
 title = "CFML: Toggle CFML Comment"
 category = "CFML"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "fold-all-functions"
 title = "CFML: Show Function Summary"
 category = "CFML"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "reindex-workspace"
@@ -133,13 +134,13 @@ category = "CFML"
 id = "generate-docblock"
 title = "CFML: Generate DocBlock Comment"
 category = "CFML"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 
 [[contributes.commands]]
 id = "run-cflint-now"
 title = "CFML: Run CFLint on Current File"
 category = "CFML"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 
 [[contributes.menus]]
 menu = "tools"
@@ -156,60 +157,60 @@ command = "show-code-map-stats"
 [[contributes.menus]]
 menu = "tools"
 command = "run-cflint-now"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "open-cfdocs"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "open-engine-docs"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "open-application-file"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "go-to-matching-tag"
-when = "editorLangId == cfml || editorLang == cfml"
+when = "editorLangId == cfm || editorLangId == cfml || editorLang == cfm || editorLang == cfml"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "copy-package"
-when = "editorLangId == cfml || editorLang == cfml"
+when = "editorLangId == cfm || editorLangId == cfml || editorLang == cfm || editorLang == cfml"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "insert-cfdump"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "toggle-cfml-comment"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "generate-docblock"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
 menu = "editor.context"
 command = "run-cflint-now"
-when = "editorLangId == cfml || editorLangId == cfs || editorLang == cfml || editorLang == cfs"
+when = "editorLangId == cfm || editorLangId == cfml || editorLangId == cfs || editorLang == cfm || editorLang == cfml || editorLang == cfs"
 submenu = "CFML"
 
 [[contributes.menus]]
@@ -290,7 +291,7 @@ kinds = [
     "injections",
     "formatting",
 ]
-languages = ["cfml", "cfs"]
+languages = ["cfm", "cfml", "cfs"]
 
 [[contributes.searchCategories]]
 id = "cfml-symbols"
@@ -298,6 +299,10 @@ title = "CFML Symbols"
 
 [[contributes.documentIndexers]]
 extensions = ["cfc", "cfm", "cfml", "cfs"]
+
+[[contributes.snippets]]
+language = "cfm"
+path = "snippets/cfml.json"
 
 [[contributes.snippets]]
 language = "cfml"

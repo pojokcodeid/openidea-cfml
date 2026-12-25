@@ -1254,10 +1254,21 @@ fn has_sql_shape(s: &str) -> bool {
 /// and `http://` stay prose; a dot only counts between identifier characters, so the `1. first`
 /// of an enumerated list stays prose too.
 fn has_sql_signal(s: &str) -> bool {
+    sql_signal(s, true)
+}
+
+/// [`has_sql_signal`] without the bare `=`: a qualified name, a bind parameter, a comparison
+/// or the `by` of `GROUP BY` is structure only SQL has, while `"Order = 5"` and
+/// `"sort=name&order=asc"` are prose with an equals sign in it.
+fn has_structural_sql_signal(s: &str) -> bool {
+    sql_signal(s, false)
+}
+
+fn sql_signal(s: &str, counts_eq: bool) -> bool {
     let b = s.as_bytes();
     for at in 0..b.len() {
         match b[at] {
-            b'=' | b'<' | b'>' => return true,
+            b'=' | b'<' | b'>' if counts_eq => return true,
             b':' if b
                 .get(at + 1)
                 .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') =>
@@ -1272,10 +1283,105 @@ fn has_sql_signal(s: &str) -> bool {
             {
                 return true
             }
+            b'<' | b'>' => return true,
             _ => {}
         }
     }
     has_word(s, "BY")
+}
+
+/// A `=`/`<`/`>` that faces an operand, or a `:bind` parameter — the two marks of a condition
+/// rather than of half a message: `"Order = "` ends at the equals sign and stays prose, while
+/// `company_id = 1` and `AND day_no < 5` are query text.
+fn has_sql_condition(s: &str) -> bool {
+    let b = s.as_bytes();
+    for at in 0..b.len() {
+        match b[at] {
+            b'=' | b'<' | b'>' => {
+                if b[at + 1..]
+                    .iter()
+                    .find(|c| !c.is_ascii_whitespace())
+                    .is_some_and(|c| **c != b'"' && **c != b'\'')
+                {
+                    return true;
+                }
+            }
+            b':' if b
+                .get(at + 1)
+                .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') =>
+            {
+                return true
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A `&`-concatenated piece of a query being assembled: `textQuery &= "company_id = :id"` or
+/// `textQuery &= "TTAMSHIFTDAILY.daytype daytype, …"`. The condition or the comma-separated
+/// qualified names are what separates such a piece from `"See " & "docs.cfm"` or
+/// `"Hello, " & "world"`, and a piece that opens a tag is markup built the same way, not SQL.
+fn is_assembled_sql(s: &str) -> bool {
+    !looks_like_markup(s) && (has_sql_condition(s) || (has_comma(s) && has_sql_signal(s)))
+}
+
+fn has_comma(s: &str) -> bool {
+    s.bytes().any(|c| c == b',')
+}
+
+/// Whether `s` holds a markup open tag — `<div`, `</td`, `<!---` with the `>` that closes it —
+/// which the `a < b` of a condition does not have. HTML is built by `&`-concatenation in CFML
+/// just like a query is, so the two need telling apart before a piece is read as SQL.
+fn looks_like_markup(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.iter().position(|&c| c == b'<').is_some_and(|at| {
+        b.get(at + 1)
+            .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'/' | b'!'))
+            && b[at + 1..].contains(&b'>')
+    })
+}
+
+/// SQL keywords wherever they sit in a string, not only in first position: the statement
+/// openers, the fragment words and the clauses a fragment rarely spells out. [`looks_like_sql`]
+/// counts these when the string does not *open* with one, because a query assembled across
+/// statements usually opens with a table or column name —
+/// `textQuery &= "TTAMSHIFTDAILY.daytype … FROM … WHERE … ORDER BY …"`.
+///
+/// Kept as the union of [`SQL_STARTERS`] and [`SQL_FRAGMENTS`] plus the clauses only
+/// [`has_sql_shape`] knows.
+const SQL_KEYWORDS: &[&str] = &[
+    "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "ALTER", "DROP", "WITH",
+    "AND", "OR", "WHERE", "ON", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "FULL", "CROSS",
+    "GROUP", "ORDER", "HAVING", "SET", "FROM", "UNION", "VALUES", "LIMIT", "OFFSET", "RETURNING",
+    "INTERSECT", "EXCEPT",
+];
+
+/// How many SQL keywords `s` carries as whole words — `from` counts in `… FROM users` and not
+/// in `fromage`. Word-at-a-time and allocation-free, like every test in this file: this runs
+/// for every string of every file the workspace index lexes.
+fn count_sql_keywords(s: &str) -> usize {
+    let b = s.as_bytes();
+    let mut words = 0;
+    let mut i = 0;
+    while i < b.len() {
+        if !is_ident_start(b[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len() && is_ident_char(b[i]) {
+            i += 1;
+        }
+        let word = &b[start..i];
+        if SQL_KEYWORDS
+            .iter()
+            .any(|k| k.len() == word.len() && word.eq_ignore_ascii_case(k.as_bytes()))
+        {
+            words += 1;
+        }
+    }
+    words
 }
 
 /// The string argument of `queryExecute(...)`: its body becomes an embedded `sql` region,

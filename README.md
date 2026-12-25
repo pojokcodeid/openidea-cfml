@@ -58,6 +58,8 @@ D="$P/$ACTIVE"
 
 cp plugins/cfml/dist/plugin.wasm "$D/dist/plugin.wasm"
 cp plugins/cfml/plugin.toml      "$D/plugin.toml"
+cp -R plugins/cfml/languages/.   "$D/languages/"
+rm -f "$D/languages/cfml.toml"   # superseded by languages/cfm.toml (unreferenced, but keep the folder honest)
 cp -R plugins/cfml/settings/.    "$D/settings/"
 cp -R plugins/cfml/snippets/.    "$D/snippets/"
 cp -R plugins/cfml/templates/.   "$D/templates/"

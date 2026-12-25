@@ -1,0 +1,33 @@
+id = "cfm"
+name = "CFML"
+# Claim the files by name, not just by extension. OpenIDEA 0.1.63 ships a
+# built-in `cfml` language with a tree-sitter grammar that owns the `cfm`/`cfc`
+# extensions; a plugin can neither take over that id nor its extensions, and
+# the grammar would shadow this plugin's syntax-provider (its query emits no
+# tokens inside `queryExecute("…")` strings, so SQL bodies went plain). Name
+# patterns are matched before extensions in the host's detection, so these
+# keep .cfm/.cfc/.cfml files on this grammar-less language, where the
+# plugin's highlighting, injections and editor providers all apply.
+# Upper-case variants cover case-sensitive matching of the raw file name.
+filenames = ["*.cfm", "*.cfc", "*.cfml", "*.CFM", "*.CFC", "*.CFML"]
+# `cfm`/`cfc` are stripped by hosts whose built-in languages claim them; they
+# still detect on hosts without the built-in grammar. `cfml` has no built-in.
+extensions = ["cfml", "cfm", "cfc"]
+line-comment = "//"
+block-comment = ["<!---", "--->"]
+indent = { tab-size = 4, insert-spaces = true }
+scratch-template = "<cfscript>\n\t$END$\n</cfscript>\n"
+
+[[language-servers]]
+name = "clif"
+command = "clif"
+args = ["lsp"]
+root-markers = [".clif.json", ".cfmleditor.json", "Application.cfc", "Application.cfm", "box.json"]
+install-hint = "Install clif from https://github.com/cfmleditor/clif/releases"
+
+[debugger]
+adapter = "clif"
+command = "clif"
+args = ["debug", "--dap"]
+transport = "stdio"
+install-hint = "Install clif from https://github.com/cfmleditor/clif/releases"

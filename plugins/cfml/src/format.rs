@@ -219,7 +219,7 @@ mod tests {
     }
 
     fn doc(path: &str, text: &str) -> LfDoc {
-        LfDoc { path: path.into(), language: "cfml".into(), version: 1, text: text.into() }
+        LfDoc { path: path.into(), language: "cfm".into(), version: 1, text: text.into() }
     }
 
     #[test]
