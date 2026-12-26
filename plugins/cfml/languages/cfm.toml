@@ -21,7 +21,7 @@ scratch-template = "<cfscript>\n\t$END$\n</cfscript>\n"
 [[language-servers]]
 name = "clif"
 command = "clif"
-args = ["lsp"]
+args = []
 root-markers = [".clif.json", ".cfmleditor.json", "Application.cfc", "Application.cfm", "box.json"]
 install-hint = "Install clif from https://github.com/cfmleditor/clif/releases"
 
