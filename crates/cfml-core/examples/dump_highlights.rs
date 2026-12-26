@@ -24,6 +24,11 @@ fn main() {
         let shown: String = text[b0..b1].chars().take(60).collect();
         println!("{line:>4} {:<14} {}", format!("{:?}", h.category), shown.escape_debug());
     }
+    eprintln!("--- embedded regions ({}) ---", lex_res.embedded_regions.len());
+    for r in &lex_res.embedded_regions {
+        let first = text[r.start..r.end].lines().next().unwrap_or_default();
+        println!("{:>6}..{:<6} {:?} {}", r.start, r.end, r.language, first.escape_debug());
+    }
     eprintln!("--- injections ---");
     for i in build_injections(&text, &lex_res) {
         let s = &text[i.start..i.end];

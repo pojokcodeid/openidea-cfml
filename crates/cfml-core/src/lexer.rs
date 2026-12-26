@@ -808,9 +808,9 @@ fn emit_string_tokens(text: &str, start: usize, end: usize, res: &mut LexResult)
 }
 
 /// Reserved words of CodeMirror's `StandardSQL` dialect — its keywords, types and
-/// literals. The injected language colours those itself, so the host must leave them
-/// alone: a host token over one of them would fight the injected highlight for the
-/// same text. Sorted, for [`is_sql_reserved`].
+/// literals. The injected language colours those itself, and the host only colours the
+/// subset it too marks `Keyword` ([`SQL_KEYWORD_TOKENS`]): a host token anywhere else
+/// would fight the injected highlight for the same text. Sorted, for [`is_sql_reserved`].
 const SQL_RESERVED: &[&str] = &[
     "absolute", "action", "add", "after", "all", "allocate", "alter", "and", "any", "are", "array",
     "as", "asc", "assertion", "at", "authorization", "before", "begin", "between", "binary", "bit",
@@ -867,6 +867,62 @@ fn is_sql_reserved(word: &str) -> bool {
     } else {
         let lower = word.to_ascii_lowercase();
         SQL_RESERVED.binary_search(&lower.as_str()).is_ok()
+    }
+}
+
+/// The words of [`SQL_RESERVED`] that CodeMirror's `StandardSQL` carries as its `Keyword` node —
+/// `and`, `in`, `where`, `order` … — and not as a type, a boolean or a null literal.
+///
+/// Those are the only reserved words the host may colour itself. The injected language gives a
+/// `Keyword` node the same `tags.keyword` the host gives [`TokenCategory::Keyword`], so where an
+/// injection reaches the text the two marks are the same colour, and where it does not — a query
+/// assembled in a string variable, on a document whose injection call the edit-path deadline
+/// dropped — the keywords still light up instead of staying plain. The rest (`date`, `int`,
+/// `true`, `null`) keeps its own tag in the injected language and is left to it.
+///
+/// Sorted, for [`is_sql_keyword_token`], and a subset of [`SQL_RESERVED`].
+const SQL_KEYWORD_TOKENS: &[&str] = &[
+    "absolute", "action", "add", "after", "all", "allocate", "alter", "and", "any", "are", "as",
+    "asc", "assertion", "at", "authorization", "before", "begin", "between", "both", "breadth",
+    "by", "call", "cascade", "cascaded", "case", "cast", "catalog", "check", "close", "collate",
+    "collation", "column", "commit", "condition", "connect", "connection", "constraint",
+    "constraints", "constructor", "continue", "corresponding", "count", "create", "cross",
+    "cube", "current", "current_date", "current_default_transform_group", "current_path",
+    "current_role", "current_time", "current_timestamp", "current_transform_group_for_type",
+    "current_user", "cursor", "cycle", "data", "day", "deallocate", "declare", "default",
+    "deferrable", "deferred", "delete", "depth", "deref", "desc", "describe", "descriptor",
+    "deterministic", "diagnostics", "disconnect", "distinct", "do", "domain", "drop", "dynamic",
+    "each", "else", "elseif", "end", "equals", "escape", "except", "exception", "exec",
+    "execute", "exists", "exit", "external", "fetch", "first", "for", "foreign", "found",
+    "free", "from", "full", "function", "general", "get", "global", "go", "goto", "grant",
+    "group", "grouping", "handle", "having", "hold", "hour", "identity", "if", "immediate",
+    "in", "indicator", "initially", "inner", "inout", "input", "insert", "intersect", "into",
+    "is", "isolation", "join", "key", "language", "last", "lateral", "leading", "leave", "left",
+    "level", "like", "limit", "local", "localtime", "localtimestamp", "locator", "loop", "map",
+    "match", "method", "minute", "modifies", "module", "month", "names", "natural", "nesting",
+    "new", "next", "no", "none", "not", "of", "old", "on", "only", "open", "option", "or",
+    "order", "ordinality", "out", "outer", "output", "overlaps", "pad", "parameter", "partial",
+    "path", "prepare", "preserve", "primary", "prior", "privileges", "procedure", "public",
+    "read", "reads", "recursive", "redo", "ref", "references", "referencing", "relative",
+    "release", "repeat", "resignal", "restrict", "result", "return", "returns", "revoke",
+    "right", "role", "rollback", "rollup", "routine", "row", "rows", "savepoint", "schema",
+    "scroll", "search", "second", "section", "select", "session", "session_user", "set", "sets",
+    "signal", "similar", "size", "some", "space", "specific", "specifictype", "sql",
+    "sqlexception", "sqlstate", "sqlwarning", "start", "state", "static", "system_user",
+    "table", "temporary", "then", "timezone_hour", "timezone_minute", "to", "trailing",
+    "transaction", "translation", "treat", "trigger", "under", "undo", "union", "unique",
+    "unnest", "until", "update", "usage", "user", "using", "value", "values", "view", "when",
+    "whenever", "where", "while", "with", "without", "work", "write", "year", "zone",
+];
+
+/// Whether the injected `StandardSQL` colours `word` with its `Keyword` node. Compares in place,
+/// like [`is_sql_reserved`]: this runs for every word of every SQL string in the workspace.
+fn is_sql_keyword_token(word: &str) -> bool {
+    if word.bytes().all(|b| b.is_ascii_lowercase() || b == b'-' || b == b'_') {
+        SQL_KEYWORD_TOKENS.binary_search(&word).is_ok()
+    } else {
+        let lower = word.to_ascii_lowercase();
+        SQL_KEYWORD_TOKENS.binary_search(&lower.as_str()).is_ok()
     }
 }
 
@@ -1035,6 +1091,16 @@ fn lex_sql_body(text: &str, start: usize, end: usize, res: &mut LexResult) {
             // Adjacent to a dot the injected language always emits a plain identifier, never a
             // keyword, so the host may colour those words too — `x.date` is a column, not a type.
             if !was_dot && !before_dot && is_sql_reserved(word) {
+                // The reserved words the injected language marks `Keyword` are coloured here as
+                // well, through the same tag it uses: identical where an injection reaches the
+                // text, and the difference between a lit and a plain `AND` where it does not.
+                if is_sql_keyword_token(word) {
+                    res.tokens.push(LexToken {
+                        start: word_start,
+                        end: word_end,
+                        category: TokenCategory::Keyword,
+                    });
+                }
                 continue;
             }
             let takes_table_slot = table_pending && !opens_table;
@@ -1116,17 +1182,20 @@ const DDL_OBJECTS: &[&str] = &[
 
 /// Whether a string literal is an SQL statement rather than prose.
 ///
-/// Two shapes pass, matching what a CFML developer actually writes:
+/// Three shapes pass, matching what a CFML developer actually writes:
 ///
 /// * a **statement** — a keyword first (`SELECT`…`FROM`, `UPDATE`…`SET`, a DDL object after
 ///   `CREATE`/`ALTER`/`DROP`) plus the body that makes it a statement;
 /// * a **fragment** — the words that open the pieces a query is assembled from,
-///   `LOCAL.sqlq &= "AND company_id = :company_id"`, plus an SQL signal in the rest.
+///   `LOCAL.sqlq &= "AND company_id = :company_id"`, plus an SQL signal in the rest;
+/// * a **body** — a string that opens with a table or column name but carries an SQL keyword
+///   further in, `textQuery &= "TTAMSHIFTDAILY.daytype … FROM … WHERE … ORDER BY …"`, the way
+///   a query built over many lines reads once it is parked in a variable.
 ///
-/// A string that merely mentions databases (`"Create a new user record"`) or prose that
-/// opens with a fragment word (`"and then we ship it"`) never passes. This is what colours a
-/// query parked in a variable, `LOCAL.txtQuery = "…"`, which is never an argument of
-/// `queryExecute(...)` and never inside `<cfquery>`.
+/// A string that merely mentions databases (`"Create a new user record"`), prose that
+/// opens with a fragment word (`"and then we ship it"`) or markup (`"<p>set on</p>"`) never
+/// passes. This is what colours a query parked in a variable, `LOCAL.txtQuery = "…"`, which is
+/// never an argument of `queryExecute(...)` and never inside `<cfquery>`.
 ///
 /// The keyword test runs on raw bytes and allocates nothing: this is called for *every*
 /// string of *every* file, and a workspace index call must stay inside the host's per-call
@@ -1162,14 +1231,25 @@ pub(crate) fn looks_like_sql(content: &str) -> bool {
     else {
         // A fragment of a query being assembled across several statements. Its keyword alone
         // proves nothing (`"and then"`), so the rest of the string has to carry SQL.
-        if !found(SQL_FRAGMENTS) {
-            return false;
+        if found(SQL_FRAGMENTS) {
+            // `"WHERE"` on its own is not a fragment either: like the Neovim config this
+            // mirrors, the keyword must be followed by whitespace.
+            return i < b.len()
+                && b[i].is_ascii_whitespace()
+                && has_sql_signal(&content[i..]);
         }
-        // `"WHERE"` on its own is not a fragment either: like the Neovim config this mirrors,
-        // the keyword must be followed by whitespace.
-        return i < b.len()
-            && b[i].is_ascii_whitespace()
-            && has_sql_signal(&content[i..]);
+        // A piece of a query that opens with something else — a table or column name, as in
+        // `textQuery &= "TTAMSHIFTDAILY.daytype … FROM … WHERE … ORDER BY …"`. The keyword may
+        // then sit anywhere in the body, but a keyword over an equals sign is still prose
+        // (`"Order = 5"`, `"sort=name&order=asc"`): it takes structure only SQL has — a
+        // qualified name, a bind parameter, a comparison — to read as a query, and that
+        // structure must sit in the SQL text itself, not inside a `#…#` interpolation, where
+        // it belongs to CFScript. Markup is never SQL, however many of those words a
+        // `<div>…</div>` happens to hold.
+        let words = count_sql_keywords(content);
+        return words > 0
+            && !looks_like_markup(content)
+            && has_sql_structure(content);
     };
     // `i` only ever stopped on a non-ASCII byte's first byte or an ASCII byte, so it is a
     // character boundary, and so is `start`.
@@ -1264,6 +1344,58 @@ fn has_structural_sql_signal(s: &str) -> bool {
     sql_signal(s, false)
 }
 
+/// [`has_structural_sql_signal`] with every `#…#` interpolation cut out, and without `BY`.
+///
+/// Between the hashes the text is CFScript, not query text: in
+/// `"You have reached your '#getSettingWFH.policy_type#' quota … and try again"` the dotted
+/// name belongs to a function call, so the string carries no SQL structure — while a real
+/// query spells its qualified names and bind parameters out in the SQL itself. `BY` is left
+/// out here because English prose uses it in every other sentence (`"… this week by policy"`),
+/// and the clauses it opens (`GROUP BY`, `ORDER BY`) are caught as fragments instead. A `##`
+/// is a literal hash and a lone `#` is a character, so neither hides what follows it.
+///
+/// One pass and no allocation, like every test in this file.
+fn has_sql_structure(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut at = 0usize;
+    while at < b.len() {
+        if b[at] == b'#' {
+            if b.get(at + 1) == Some(&b'#') {
+                at += 2;
+                continue;
+            }
+            match b[at + 1..].iter().position(|&c| c == b'#') {
+                Some(close) => at += close + 2,
+                // No closing hash: a literal `#`, and the rest stays visible.
+                None => at += 1,
+            }
+            continue;
+        }
+        match b[at] {
+            b'<' | b'>' => return true,
+            b':' if b
+                .get(at + 1)
+                .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') =>
+            {
+                return true
+            }
+            // After a jump the byte before a visible `.` is `#`, which is not an identifier
+            // character, so a `.name` inside an interpolation never counts here.
+            b'.' if at > 0
+                && (b[at - 1].is_ascii_alphanumeric() || b[at - 1] == b'_')
+                && b
+                    .get(at + 1)
+                    .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') =>
+            {
+                return true
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    false
+}
+
 fn sql_signal(s: &str, counts_eq: bool) -> bool {
     let b = s.as_bytes();
     for at in 0..b.len() {
@@ -1290,40 +1422,40 @@ fn sql_signal(s: &str, counts_eq: bool) -> bool {
     has_word(s, "BY")
 }
 
-/// A `=`/`<`/`>` that faces an operand, or a `:bind` parameter — the two marks of a condition
-/// rather than of half a message: `"Order = "` ends at the equals sign and stays prose, while
-/// `company_id = 1` and `AND day_no < 5` are query text.
-fn has_sql_condition(s: &str) -> bool {
+/// A `=`/`<`/`>` that faces an operand — `"Order = "` ends at the equals sign and stays half a
+/// message, while `company_id = 1` and `AND day_no < 5` are conditions.
+fn has_facing_operator(s: &str) -> bool {
     let b = s.as_bytes();
     for at in 0..b.len() {
-        match b[at] {
-            b'=' | b'<' | b'>' => {
-                if b[at + 1..]
-                    .iter()
-                    .find(|c| !c.is_ascii_whitespace())
-                    .is_some_and(|c| **c != b'"' && **c != b'\'')
-                {
-                    return true;
-                }
-            }
-            b':' if b
+        if matches!(b[at], b'=' | b'<' | b'>')
+            && b[at + 1..]
+                .iter()
+                .find(|c| !c.is_ascii_whitespace())
+                .is_some_and(|c| *c != b'"' && *c != b'\'')
+        {
+            return true;
+        }
+        if b[at] == b':'
+            && b
                 .get(at + 1)
-                .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_') =>
-            {
-                return true
-            }
-            _ => {}
+                .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+        {
+            return true;
         }
     }
     false
 }
 
-/// A `&`-concatenated piece of a query being assembled: `textQuery &= "company_id = :id"` or
-/// `textQuery &= "TTAMSHIFTDAILY.daytype daytype, …"`. The condition or the comma-separated
-/// qualified names are what separates such a piece from `"See " & "docs.cfm"` or
-/// `"Hello, " & "world"`, and a piece that opens a tag is markup built the same way, not SQL.
+/// A `&`-concatenated piece of a query being assembled:
+/// `textQuery &= "TTAMSHIFTDAILY.daytype daytype, …"` or `textQuery &= "a.b = :id"`. It takes a
+/// condition that carries structure — a qualified name or a bind parameter, not the bare `=` of
+/// `url = "index.cfm?sort=" & "name&order=asc"` — or a comma-separated list with an SQL signal
+/// in it. `"See " & "docs.cfm"` and `"Hello, " & "world"` have neither, and a piece that opens
+/// a tag is HTML built the same way, not SQL.
 fn is_assembled_sql(s: &str) -> bool {
-    !looks_like_markup(s) && (has_sql_condition(s) || (has_comma(s) && has_sql_signal(s)))
+    !looks_like_markup(s)
+        && (has_comma(s) && has_sql_signal(s)
+            || has_facing_operator(s) && has_structural_sql_signal(s))
 }
 
 fn has_comma(s: &str) -> bool {
@@ -1426,6 +1558,10 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
     let mut brace_stack: Vec<usize> = Vec::new();
     let mut prev_word: Option<&str> = None;
     let mut prev_punct: Option<u8> = None;
+    // The operator token right before the current one, so a string that directly follows `&`
+    // or `&=` can be read as the next piece of the query being assembled — see
+    // [`is_assembled_sql`].
+    let mut prev_op: Option<&str> = None;
     // SQL string arguments of `queryExecute(...)`: its first argument, or an `sql:` /
     // `query:` named argument directly inside the call. `sql_depth` is the parenthesis
     // depth of that call, 0 outside it.
@@ -1485,13 +1621,18 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
             i = close;
         } else if b == b'"' || b == b'\'' {
             let s_end = scan_cfml_string_end_bounded(text, i, end_offset);
-            if (sql_arg && sql_depth > 0) || looks_like_sql(&text[i..s_end]) {
+            let piece = matches!(prev_op, Some("&") | Some("&="));
+            if (sql_arg && sql_depth > 0)
+                || looks_like_sql(&text[i..s_end])
+                || (piece && is_assembled_sql(&text[i..s_end]))
+            {
                 emit_sql_string(text, i, s_end, res);
             } else {
                 emit_string_tokens(text, i, s_end, res);
             }
             prev_word = None;
             prev_punct = None;
+            prev_op = None;
             sql_arg = false;
             i = s_end;
         } else if b.is_ascii_digit() {
@@ -1503,6 +1644,7 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
             });
             prev_word = None;
             prev_punct = None;
+            prev_op = None;
             sql_arg = false;
             i = num_end;
         } else if is_ident_start(b) {
@@ -1578,6 +1720,7 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
             });
             prev_word = Some(word);
             prev_punct = None;
+            prev_op = None;
         } else if b"(){}[];,.".contains(&b) {
             if b == b'{' {
                 brace_stack.push(i);
@@ -1627,6 +1770,7 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
             });
             prev_word = None;
             prev_punct = Some(b);
+            prev_op = None;
             i += 1;
         } else if b"+-*/%=!<>&|^~?:@".contains(&b) {
             let op_start = i;
@@ -1650,9 +1794,11 @@ pub fn lex_script_slice(text: &str, start_offset: usize, end_offset: usize, res:
             }
             prev_word = None;
             prev_punct = None;
+            prev_op = Some(&text[op_start..i]);
         } else {
             prev_word = None;
             prev_punct = None;
+            prev_op = None;
             i += text[i..].chars().next().map_or(1, char::len_utf8);
         }
     }

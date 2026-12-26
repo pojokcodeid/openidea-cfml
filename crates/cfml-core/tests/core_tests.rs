@@ -149,10 +149,12 @@ fn cat_after(l: &cfml_core::lexer::LexResult, src: &str, word: &str, after: &str
 }
 
 #[test]
-fn sql_body_colours_identifiers_but_leaves_keywords_to_the_injection() {
+fn sql_body_colours_identifiers_and_the_keywords_the_injection_colours() {
     // The query from the bug report, in script mode: identifiers must get a host token so the
-    // colour scheme's `type` / `variable` colours reach them, while everything the injected
-    // language already colours (keywords, types, numbers, comments, literals) stays untouched.
+    // colour scheme's `type` / `variable` colours reach them, and so must the reserved words
+    // the injected language tags `Keyword` — same tag, so the same colour wherever the
+    // injection reaches, and a lit `AND` instead of a plain one where it does not. Types,
+    // numbers, comments and literals stay with the injected language.
     let src = r#"component {
     public any function getLeaveExpireSoonCard() {
         local.qry = queryExecute(
@@ -200,13 +202,19 @@ fn sql_body_colours_identifiers_but_leaves_keywords_to_the_injection() {
     // A bind parameter is a column too, not bare text.
     assert_eq!(cat_after(&l, src, "emp_id", "= :"), Some(TokenCategory::Variable));
 
-    // The injected language owns these; a host token here would fight it for the same text.
+    // The injected language marks these `Keyword`; the host colours them with the same tag, so
+    // the two never disagree — and a keyword in a string the injection never reaches is still
+    // a keyword instead of plain text.
     for kw in ["select", "as", "from", "inner", "join", "on", "where", "and", "order", "by"] {
         let anchor = format!(" {kw} ");
         let at = src.find(&anchor).unwrap_or_else(|| panic!("{kw}")) + 1;
-        assert!(
-            !l.tokens.iter().any(|t| t.start <= at && at < t.end),
-            "{kw} must stay with the injected language"
+        assert_eq!(
+            l.tokens
+                .iter()
+                .find(|t| t.start <= at && at < t.end)
+                .map(|t| t.category),
+            Some(TokenCategory::Keyword),
+            "{kw} must be coloured as a keyword"
         );
     }
     assert!(cat_after(&l, src, "supaya", "0 -- ").is_none(), "comment is not a host token");
@@ -221,17 +229,18 @@ fn sql_body_colours_identifiers_but_leaves_keywords_to_the_injection() {
 }
 
 #[test]
-fn sql_body_skips_keywords_but_colours_dot_adjacent_columns_and_numbers() {
-    // `date` and `count` are reserved: the injected language tags them as a type / keyword and
-    // colours them itself. Right after a dot the same words are plain columns, so the host must
-    // colour them — that is the difference between a white and a red `x.date`.
+fn sql_body_colours_keyword_reserved_words_but_leaves_types_to_the_injection() {
+    // `date` is reserved and the injected language tags it a type, so it stays with the
+    // injection; `count` it tags `Keyword`, so the host colours it too. Right after a dot both
+    // are plain columns and the host must colour them — that is the difference between a white
+    // and a red `x.date`.
     let src = r#"component {
     q = queryExecute("select date, count from tt x where x.date = '2024-01-01' and x.count = 1");
 }
 "#;
     let l = lex(src, false);
     assert!(cat_after(&l, src, "date", "select ").is_none());
-    assert!(cat_after(&l, src, "count", "select ").is_none());
+    assert_eq!(cat_after(&l, src, "count", "select "), Some(TokenCategory::Keyword));
     assert_eq!(cat_after(&l, src, "tt", "from "), Some(TokenCategory::Type));
     assert_eq!(cat_after(&l, src, "x", "tt "), Some(TokenCategory::Variable));
     assert_eq!(cat_after(&l, src, "x", "where "), Some(TokenCategory::Type));
@@ -266,8 +275,11 @@ fn cfquery_body_gets_identifier_tokens_too() {
         cat_after(&l, src, "leave_code", "on lt."),
         Some(TokenCategory::Variable)
     );
-    assert!(cat_after(&l, src, "select", "<cfquery").is_none());
-    assert!(cat_after(&l, src, "inner", "from ttadempgetleave egl\n    ").is_none());
+    assert_eq!(cat_after(&l, src, "select", "<cfquery"), Some(TokenCategory::Keyword));
+    assert_eq!(
+        cat_after(&l, src, "inner", "from ttadempgetleave egl\n    "),
+        Some(TokenCategory::Keyword)
+    );
 
     // The inline <cfqueryparam> tag keeps its own tokens and is not swallowed as SQL text.
     let tag = src.find("<cfqueryparam").expect("tag");
@@ -316,8 +328,14 @@ fn sql_held_in_a_string_variable_is_injected_and_coloured() {
         cat_after(&l, src, "shiftgroupcode", ":"),
         Some(TokenCategory::Variable)
     );
-    assert!(cat_after(&l, src, "SELECT", "txtQuery = \"").is_none());
-    assert!(cat_after(&l, src, "INNER", "daytype\n").is_none());
+    assert_eq!(
+        cat_after(&l, src, "SELECT", "txtQuery = \""),
+        Some(TokenCategory::Keyword)
+    );
+    assert_eq!(
+        cat_after(&l, src, "INNER", "daytype\n"),
+        Some(TokenCategory::Keyword)
+    );
     assert_eq!(
         cat_after(&l, src, "default_shift", "ORDER BY "),
         Some(TokenCategory::Variable)
@@ -327,6 +345,44 @@ fn sql_held_in_a_string_variable_is_injected_and_coloured() {
     // The call itself stays CFScript — it colours as a builtin rather than being swallowed
     // by the region above it.
     assert!(cat_after(&l, src, "queryExecute", "LOCAL.q = ").is_some());
+}
+
+/// The keywords of a query parked in a variable are coloured by the host with the very tag the
+/// injected language gives them: `AND`, `IN`, `FROM`, `WHERE` and `ORDER BY` must not stay plain
+/// text — which is what they did while the host left every reserved word to an injection that
+/// the edit-path deadline can drop.
+#[test]
+fn keywords_of_a_query_in_a_string_variable_are_coloured() {
+    let src = r#"component {
+    textQuery = "TTAMSHIFTDAILY.daytype FROM TTAMSHIFTDAILY WHERE day_no IN (1, 2) AND company_id = :company_id ORDER BY day_no";
+}
+"#;
+    let l = lex(src, false);
+    let inj = build_injections(src, &l);
+    assert_eq!(
+        inj.iter().filter(|i| i.language == "sql").count(),
+        1,
+        "the string is one sql region: {inj:?}"
+    );
+    for (kw, after) in [
+        ("FROM", "daytype "),
+        ("WHERE", "TTAMSHIFTDAILY "),
+        ("IN", "day_no "),
+        ("AND", ") "),
+        ("ORDER", "company_id "),
+    ] {
+        assert_eq!(
+            cat_after(&l, src, kw, after),
+            Some(TokenCategory::Keyword),
+            "{kw} must be coloured as a keyword"
+        );
+    }
+    // A column is still a column, and the number stays with the injected language.
+    assert_eq!(
+        cat_after(&l, src, "day_no", "WHERE "),
+        Some(TokenCategory::Variable)
+    );
+    assert!(cat_after(&l, src, "1", "IN (").is_none());
 }
 
 /// The interpolation inside a query held in a variable carries quotes —
@@ -372,6 +428,37 @@ fn sql_string_variable_keeps_quotes_inside_hash_interpolation() {
             .any(|t| t.start == eq && t.category == TokenCategory::Operator),
         "the interpolation must be lexed as CFScript, not as SQL text"
     );
+}
+
+/// Message strings of a real .cfc: a keyword in an English sentence plus a dotted name that
+/// only lives inside a `#…#` interpolation is prose, not a query. The structure has to sit in
+/// the SQL text itself for the body of a string to read as SQL.
+#[test]
+fn messages_whose_structure_sits_in_an_interpolation_are_not_sql() {
+    let src = r#"component {
+    a = "You have reached your '#getSettingWFH.policy_type#' quota this week by policy. Please stay in your work location and try again.";
+    b = "Employee {#row.emp_id#} have no shift group on this day {#row.effective_date#}";
+}
+"#;
+    let l = lex(src, false);
+    let inj = build_injections(src, &l);
+    assert!(inj.is_empty(), "neither message is a query: {inj:?}");
+    assert!(
+        l.embedded_regions.is_empty(),
+        "no SQL region: {:?}",
+        l.embedded_regions
+    );
+    // …and no keyword of the sentence is coloured as one either (the string token that wraps
+    // the whole message is not a keyword token).
+    for word in ["and", "group", "on"] {
+        let at = src.find(word).unwrap_or_else(|| panic!("{word}"));
+        assert!(
+            !l.tokens
+                .iter()
+                .any(|t| t.start == at && t.end == at + word.len()),
+            "{word} of the message must stay plain text"
+        );
+    }
 }
 
 /// A plain string that merely mentions databases is not a query.
@@ -819,6 +906,79 @@ fn prose_that_starts_with_a_fragment_word_is_not_sql() {
         inj.is_empty(),
         "none of these is a query, got {inj:?}: {src}"
     );
+    assert!(
+        l.embedded_regions.is_empty(),
+        "no SQL region: {:?}",
+        l.embedded_regions
+    );
+}
+
+/// A query assembled over several statements — the column list of one `&`-concatenated piece
+/// and the `FROM`/`WHERE`/`ORDER BY` body of the next — is query text in both pieces, even
+/// though neither opens with a keyword. This is the shape of `textQuery` in a real .cfc.
+#[test]
+fn a_query_assembled_across_pieces_is_injected() {
+    let src = r#"component {
+    textQuery = textQuery&"TTAMSHIFTDAILY.daytype daytype, TTAMSHIFTDAILY.overtimecode, ";
+    textQuery = textQuery&" TTAMSHIFTDAILY.daytype daytype,
+        FROM TTAMSHIFTDAILY, TTARSHIFTGROUPDAILY
+        WHERE TTAMSHIFTDAILY.shiftdailycode = TTARSHIFTGROUPDAILY.shiftdailycode
+        and TTARSHIFTGROUPDAILY.shiftgroupcode = :shiftgroupcode
+        ORDER BY default_shift DESC, order_no ASC";
+    textQuery &= "TTARSHIFTGROUPDAILY.company_id = :company_id";
+    LOCAL.q = queryExecute(textQuery, { shiftgroupcode: {value: 1} });
+}
+"#;
+    let l = lex(src, false);
+    let inj = build_injections(src, &l);
+    let sql: Vec<_> = inj.iter().filter(|i| i.language == "sql").collect();
+    assert_eq!(sql.len(), 3, "every piece is query text: {inj:?}");
+
+    // The regions stop at their own closing quote and start inside it.
+    let first = &src[sql[0].start..sql[0].end];
+    assert_eq!(first, "TTAMSHIFTDAILY.daytype daytype, TTAMSHIFTDAILY.overtimecode, ");
+
+    // Identifiers pick up the scheme's colours; the keywords stay with the injected language.
+    assert_eq!(
+        cat_after(&l, src, "daytype", "TTAMSHIFTDAILY."),
+        Some(TokenCategory::Variable)
+    );
+    assert_eq!(
+        cat_after(&l, src, "shiftgroupcode", ":"),
+        Some(TokenCategory::Variable)
+    );
+    assert_eq!(
+        cat_after(&l, src, "WHERE", "FROM TTAMSHIFTDAILY"),
+        Some(TokenCategory::Keyword),
+        "WHERE is coloured the way the injected sql colours it"
+    );
+    assert_eq!(
+        cat_after(&l, src, "ORDER", "shiftgroupcode\n"),
+        Some(TokenCategory::Keyword),
+        "ORDER is coloured the way the injected sql colours it"
+    );
+    // The call itself stays CFScript.
+    assert!(cat_after(&l, src, "queryExecute", "LOCAL.q = ").is_some());
+}
+
+/// The wider net must not catch prose, markup or a query string built for a URL — all of them
+/// carry a keyword, an equals sign or a comma somewhere.
+#[test]
+fn prose_markup_and_query_strings_stay_plain_strings() {
+    let src = r#"component {
+    a = "Please select a file from disk";
+    b = "The order = 5";
+    c = "<p>set on</p>";
+    d = "See " & "docs.cfm";
+    e = "Hello, " & "world";
+    f = "<td align='left'>" & "</td>";
+    g = "index.cfm?sort=" & "name&order=asc";
+    h = "and then we ship it";
+}
+"#;
+    let l = lex(src, false);
+    let inj = build_injections(src, &l);
+    assert!(inj.is_empty(), "none of these is a query: {inj:?}");
     assert!(
         l.embedded_regions.is_empty(),
         "no SQL region: {:?}",
