@@ -22,7 +22,9 @@ impl Views for crate::CfmlPlugin {
         };
 
         let root = project.root().unwrap_or_default();
-        let cfcs = self.ensure_workspace_indexed(ctx.editor().map(|e| e.path()).as_deref());
+        // Reads what [`crate::CfmlPlugin::activate`] indexed: a render also runs on the plugin's
+        // single call queue, and a rebuild here would cost every answer behind it the soft budget.
+        let cfcs = self.workspace_cfcs_cached(ctx.editor().map(|e| e.path()).as_deref());
         if cfcs.is_empty() {
             return Ok(View::message("No .cfc components indexed in this project.")
                 .button(Button::new("refresh", "Refresh").icon("refresh")));
@@ -92,7 +94,7 @@ impl Views for crate::CfmlPlugin {
             },
             ViewEvent::Activate(key) => {
                 let doc_path = ctx.editor().map(|e| e.path());
-                let cfcs = self.ensure_workspace_indexed(doc_path.as_deref());
+                let cfcs = self.workspace_cfcs_cached(doc_path.as_deref());
                 if let Some(rest) = key.strip_prefix("cfc:")
                     && let Some((idx_str, abs_path)) = rest.split_once(':')
                 {

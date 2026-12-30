@@ -68,6 +68,44 @@ impl CfmlPlugin {
         self.reindex_project(&project, &root)
     }
 
+    /// The indexed components of the document's project, without indexing anything.
+    ///
+    /// The host runs every call of a plugin through one queue with a 50 ms soft budget: a call
+    /// that waits longer than that behind another one is dropped, and so is its answer. A
+    /// rebuild costs half a second, so the calls the editor makes in a batch only ever read —
+    /// [`Self::activate`] builds the index instead.
+    pub fn workspace_cfcs_cached(&self, doc_path: Option<&str>) -> Vec<WorkspaceCfc> {
+        let project = doc_path
+            .and_then(host::project_of)
+            .or_else(|| host::projects().ok().and_then(|mut p| p.pop()));
+        let Some(root) = project.and_then(|p| p.root().ok()) else {
+            return Vec::new();
+        };
+        self.workspace_cfcs.get(&root).cloned().unwrap_or_default()
+    }
+
+    /// Indexes every open project once, at activation.
+    ///
+    /// Activation finishes before the host queues the first provider call, while a provider call
+    /// that indexes runs *in* that queue: everything waiting behind it passes the 50 ms soft
+    /// budget and is dropped — injections among them, which is what leaves a query body without
+    /// its SQL colours.
+    pub fn warm_workspace_index(&mut self) {
+        if !setting_bool("indexComponents", true) {
+            return;
+        }
+        let Ok(projects) = host::projects() else {
+            return;
+        };
+        for project in projects {
+            let Ok(root) = project.root() else { continue };
+            if self.workspace_cfcs.contains_key(&root) {
+                continue;
+            }
+            self.reindex_project(&project, &root);
+        }
+    }
+
     pub fn reindex_project(
         &mut self,
         project: &openidea_plugin::Project,
@@ -136,17 +174,59 @@ impl CfmlPlugin {
         cfcs
     }
 
-    pub fn project_files_for(&mut self, doc_path: &str) -> Vec<String> {
+    /// The project's file list, without indexing anything (see [`Self::workspace_cfcs_cached`]).
+    pub fn project_files_for(&self, doc_path: &str) -> Vec<String> {
         let Some(project) = host::project_of(doc_path) else {
             return Vec::new();
         };
         let Ok(root) = project.root() else {
             return Vec::new();
         };
-        if !self.project_files.contains_key(&root) {
-            self.reindex_project(&project, &root);
-        }
         self.project_files.get(&root).cloned().unwrap_or_default()
+    }
+
+    /// Refreshes `path`'s place in the index of `root` instead of rebuilding it.
+    ///
+    /// Dropping the whole index on a save would make the next provider call rebuild it, and a
+    /// rebuild costs half a second — inside the 50 ms soft budget that drops every answer queued
+    /// behind it.
+    fn refresh_workspace_entry(&mut self, project: &openidea_plugin::Project, root: &str, path: &str) {
+        let Some(cfcs) = self.workspace_cfcs.get_mut(root) else {
+            return;
+        };
+        let norm_root = root.trim_end_matches(['/', '\\']).replace('\\', "/");
+        let norm = path.replace('\\', "/");
+        let rel = norm
+            .strip_prefix(&norm_root)
+            .map(|s| s.trim_start_matches('/'))
+            .unwrap_or_else(|| norm.trim_start_matches('/'))
+            .to_owned();
+        let ext = norm.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+        let rebuilt = ext
+            .as_deref()
+            .is_some_and(|e| matches!(e, "cfc" | "cfm" | "cfml" | "cfs"))
+            .then(|| setting_str("webroot").unwrap_or_default())
+            .and_then(|webroot| {
+                project.read_file(&norm).ok().and_then(|text| build_workspace_cfc(root, &norm, &rel, &text, &webroot))
+            });
+        match rebuilt {
+            Some(cfc) => match cfcs.iter().position(|c| c.abs_path == norm) {
+                Some(at) => cfcs[at] = cfc,
+                None => {
+                    cfcs.push(cfc);
+                    cfcs.sort_by(|a, b| a.dotted_path.cmp(&b.dotted_path));
+                }
+            },
+            // Not a component, unparseable, or gone: it is out of the index either way.
+            None => cfcs.retain(|c| c.abs_path != norm),
+        }
+        if let Some(files) = self.project_files.get_mut(root)
+            && ext.is_some()
+            && !files.contains(&rel)
+        {
+            files.push(rel);
+            files.sort();
+        }
     }
 
     pub fn invalidate_project(&mut self, path: &str) {
@@ -154,8 +234,7 @@ impl CfmlPlugin {
         if let Some(project) = host::project_of(path)
             && let Ok(root) = project.root()
         {
-            self.workspace_cfcs.remove(&root);
-            self.project_files.remove(&root);
+            self.refresh_workspace_entry(&project, &root, path);
         }
     }
 
@@ -220,6 +299,11 @@ impl Plugin for CfmlPlugin {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
         let _ = host::subscribe(EventKind::FileSaved);
         host::log(LogLevel::Info, "cfml: activated");
+        // Built here rather than in a provider call: activation completes before the host queues
+        // the first provider call, while a provider call that indexes runs inside that queue and
+        // costs every answer behind it the 50 ms soft budget — injections among them, which is
+        // what leaves a query body without its SQL colours.
+        self.warm_workspace_index();
         Ok(())
     }
 
@@ -284,7 +368,9 @@ impl SearchProvider for CfmlPlugin {
         let needle = query.trim().to_ascii_lowercase();
         let max_items = limit.clamp(1, 200) as usize;
         let doc_path = ctx.editor().map(|e| e.path());
-        let cfcs = self.ensure_workspace_indexed(doc_path.as_deref());
+        // Search fires on every keystroke in the palette, so it reads the index [`Self::activate`]
+        // built rather than rebuilding it here (see [`Self::workspace_cfcs_cached`]).
+        let cfcs = self.workspace_cfcs_cached(doc_path.as_deref());
 
         let mut items = Vec::new();
         let mut has_more = false;

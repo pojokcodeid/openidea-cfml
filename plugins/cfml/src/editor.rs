@@ -71,7 +71,7 @@ impl Providers for crate::CfmlPlugin {
         _trigger: Option<&str>,
     ) -> Vec<CompletionItem> {
         let opts = configured_completion_opts();
-        let cfcs = self.ensure_workspace_indexed(Some(&doc.path));
+        let cfcs = self.workspace_cfcs_cached(Some(&doc.path));
         let files = self.project_files_for(&doc.path);
         let (lex_res, parsed) = self.scan(&doc.path, &doc.language, doc.version, &doc.text);
         features::complete(
@@ -97,7 +97,7 @@ impl Providers for crate::CfmlPlugin {
     }
 
     fn definition(&mut self, doc: &Document, at: Position) -> Vec<Location> {
-        let cfcs = self.ensure_workspace_indexed(Some(&doc.path));
+        let cfcs = self.workspace_cfcs_cached(Some(&doc.path));
         let (_, parsed) = self.scan(&doc.path, &doc.language, doc.version, &doc.text);
         features::find_definition(&doc.path, &doc.text, parsed, to_pos(at), &cfcs, |rel| {
             resolve_relative_file(&doc.path, rel)
@@ -191,7 +191,7 @@ impl Providers for crate::CfmlPlugin {
 impl HoverProvider for crate::CfmlPlugin {
     fn hover(&mut self, doc: &Document, at: Position) -> Option<Hover> {
         let engine = configured_engine();
-        let cfcs = self.ensure_workspace_indexed(Some(&doc.path));
+        let cfcs = self.workspace_cfcs_cached(Some(&doc.path));
         let (lex_res, parsed) = self.scan(&doc.path, &doc.language, doc.version, &doc.text);
         let res = features::hover(&doc.text, lex_res, parsed, to_pos(at), engine, &cfcs)?;
         let mut h = Hover::new(res.markdown);
@@ -209,7 +209,7 @@ impl InlayHints for crate::CfmlPlugin {
         if !show_params && !show_comp_path {
             return Vec::new();
         }
-        let cfcs = self.ensure_workspace_indexed(Some(&doc.path));
+        let cfcs = self.workspace_cfcs_cached(Some(&doc.path));
         let webroot = setting_str("webroot").unwrap_or_default();
         let comp_path = if show_comp_path && is_cfc_path(&doc.path) {
             host::project_of(&doc.path)
@@ -291,7 +291,7 @@ impl LanguageFeatures for crate::CfmlPlugin {
 
     fn signature_help(&mut self, doc: &LfDoc, at: Position) -> Option<SignatureHelp> {
         let engine = configured_engine();
-        let cfcs = self.ensure_workspace_indexed(Some(&doc.path));
+        let cfcs = self.workspace_cfcs_cached(Some(&doc.path));
         let (_, parsed) = self.scan(&doc.path, &doc.language, doc.version, &doc.text);
         let res = features::signature_help(&doc.text, parsed, to_pos(at), engine, &cfcs)?;
         Some(SignatureHelp {
@@ -317,7 +317,7 @@ impl LanguageFeatures for crate::CfmlPlugin {
     }
 
     fn document_links(&mut self, doc: &LfDoc) -> Vec<DocumentLink> {
-        let cfcs = self.ensure_workspace_indexed(Some(&doc.path));
+        let cfcs = self.workspace_cfcs_cached(Some(&doc.path));
         let (_, parsed) = self.scan(&doc.path, &doc.language, doc.version, &doc.text);
         features::document_links(&doc.text, parsed, &cfcs, |rel| {
             resolve_relative_file(&doc.path, rel)
@@ -403,7 +403,7 @@ impl LanguageFeatures for crate::CfmlPlugin {
     }
 
     fn type_definition(&mut self, doc: &LfDoc, at: Position) -> Vec<Location> {
-        let cfcs = self.ensure_workspace_indexed(Some(&doc.path));
+        let cfcs = self.workspace_cfcs_cached(Some(&doc.path));
         let (_, parsed) = self.scan(&doc.path, &doc.language, doc.version, &doc.text);
         let lines = LineIndex::new(&doc.text);
         let offset = lines.byte_at(&doc.text, to_pos(at));
