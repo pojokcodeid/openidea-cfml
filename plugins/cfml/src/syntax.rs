@@ -97,8 +97,16 @@ impl Injections for crate::CfmlPlugin {
     fn injections(&mut self, doc: &LfDoc) -> Vec<Injection> {
         let lines = LineIndex::new(&doc.text);
         let (lex_res, _) = self.scan(&doc.path, &doc.language, doc.version, &doc.text);
+        // SQL is left out on purpose: since openidea 0.1.64 the host draws an injected
+        // region with its own grammar at the *highest* decoration precedence, above
+        // `doc_highlights`. The SQL grammar tags identifiers as `tags.name`, which the
+        // theme does not colour, so every column and table we colour as `variable`/`type`
+        // came out grey. Our lexer already knows the whole picture — `#…#` CFML
+        // interpolation inside the statement, `queryExecute`, `&`-concatenated strings —
+        // so the region is highlighted from `highlights` instead, as it was before.
         build_injections(&doc.text, lex_res)
             .into_iter()
+            .filter(|i| i.language != "sql")
             .take(1000)
             .map(|inj| {
                 let s = lines.pos_at(&doc.text, inj.start);

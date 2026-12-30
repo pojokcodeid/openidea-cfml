@@ -504,7 +504,15 @@ mod tests {
             version: 1,
             text: cfm_text.clone(),
         });
-        assert!(inj.iter().any(|i| i.language == "sql"));
+        // The `<cfquery>` body is recognised as SQL by the lexer, but SQL regions are
+        // never handed to the host grammar: it would draw them at the highest decoration
+        // precedence and hide the colours `highlights` gives them.
+        assert!(!inj.iter().any(|i| i.language == "sql"));
+        let sql_keyword = plugin
+            .highlights("cfm", &cfm_text)
+            .iter()
+            .any(|t| t.kind == openidea_plugin::syntax::Highlight::Keyword);
+        assert!(sql_keyword, "SELECT must still be lexed as a keyword");
 
         let h = plugin
             .hover(
